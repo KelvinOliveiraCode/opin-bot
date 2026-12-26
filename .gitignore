@@ -1,0 +1,8 @@
+data/
+config.json
+*.exe
+!OPIN BOT.exe
+*.log
+node_modules/
+.DS_Store
+Thumbs.db

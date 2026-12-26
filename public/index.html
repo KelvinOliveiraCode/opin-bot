@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="escuro" data-accent="azul">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1d">
+<title>OPIN BOT</title>
+<script>try{var savedTheme=localStorage.getItem("opin.theme.effective");if(savedTheme)document.documentElement.setAttribute("data-theme",savedTheme);var savedAccent=localStorage.getItem("opin.accent");if(savedAccent)document.documentElement.setAttribute("data-accent",savedAccent);}catch(e){}</script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="rail" aria-label="Navegação principal">
+    <div class="mark" aria-hidden="true">
+      <svg class="mascot-svg" viewBox="0 0 64 64" focusable="false">
+        <line x1="32" y1="18" x2="32" y2="9" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>
+        <circle class="mascot-antenna" cx="32" cy="7" r="4" fill="var(--accent-text)"/>
+        <rect x="7" y="16" width="50" height="43" rx="16" fill="var(--accent)"/>
+        <rect class="mascot-eye" x="21" y="31" width="7" height="12" rx="3.5" fill="var(--on-accent)"/>
+        <rect class="mascot-eye" x="36" y="31" width="7" height="12" rx="3.5" fill="var(--on-accent)"/>
+        <path d="M26 46c3.4 3 8.6 3 12 0" fill="none" stroke="var(--on-accent)" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <button type="button" class="rail-btn active" data-view="conversa" aria-label="Conversa" title="Conversa" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="noticias" aria-label="Notícias" title="Notícias">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="memoria" aria-label="Memória" title="Memória">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="metas" aria-label="Metas" title="Metas">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 6"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="ideias" aria-label="Ideias" title="Ideias">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="sites" aria-label="Sites" title="Sites">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+    </button>
+    <button type="button" class="rail-btn rail-end" data-view="config" aria-label="Configurações" title="Configurações">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+    </button>
+  </nav>
+
+  <div class="stage">
+    <section class="view view-chat active" id="view-conversa" aria-label="Conversa">
+      <header class="chat-top">
+        <button type="button" class="thread-chip" id="threads-toggle" aria-expanded="false" aria-controls="threads-drawer" title="Abrir conversas">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/></svg>
+          <span id="current-thread-title">Conversa principal</span>
+        </button>
+        <div class="chat-top-right">
+          <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
+          <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
+        </div>
+      </header>
+      <div class="chat-scroll" id="chat-scroll">
+        <div class="chat" id="chat-log" role="log" aria-live="polite" aria-relevant="additions text"></div>
+      </div>
+      <form class="composer" id="chat-form">
+        <label class="sr-only" for="chat-input">Mensagem</label>
+        <textarea id="chat-input" rows="1" placeholder="Mensagem" autocomplete="off" required></textarea>
+        <button type="submit" id="chat-send" class="send" aria-label="Enviar mensagem" title="Enviar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+        </button>
+      </form>
+    </section>
+
+    <section class="view" id="view-noticias" aria-labelledby="h-noticias">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-noticias">Notícias</h2>
+          <button type="button" id="news-refresh" class="btn primary">Buscar agora</button>
+        </header>
+        <p class="hint" id="news-updated">Ainda não buscado.</p>
+        <div class="panel">
+          <div class="field">
+            <label for="news-prompt-inline">Prompt de busca</label>
+            <input type="text" id="news-prompt-inline">
+          </div>
+          <div class="field">
+            <label for="news-interests-inline">Interesses</label>
+            <textarea id="news-interests-inline" rows="2"></textarea>
+          </div>
+          <div class="row">
+            <button type="button" id="news-save-inline" class="btn">Salvar preferências</button>
+            <span class="feedback" id="news-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+        <ul class="news-list" id="news-list"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="view-memoria" aria-labelledby="h-memoria">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-memoria">Memória</h2>
+          <span class="feedback" id="memory-feedback" role="status" aria-live="polite"></span>
+        </header>
+        <p class="hint" id="memory-status">Todas as conversas usam esta memória. O modelo de fundo revisa e incrementa o conteúdo depois de cada resposta.</p>
+        <div class="panel">
+          <div class="field">
+            <div class="label-row">
+              <label for="memory-main">Memória principal</label>
+              <button type="button" id="memory-save" class="btn primary">Salvar</button>
+            </div>
+            <textarea id="memory-main" rows="10"></textarea>
+          </div>
+          <div class="field">
+            <label for="memory-temp">Memória temporária</label>
+            <textarea id="memory-temp" rows="5"></textarea>
+          </div>
+        </div>
+        <div class="panel memory-file">
+          <p class="field-label">Arquivo da memória</p>
+          <p class="hint" id="memory-file-path"></p>
+          <div class="row">
+            <a class="btn" id="memory-open-main" href="/api/memory/raw/main" target="_blank" rel="noopener">Abrir memory.md</a>
+            <a class="btn" id="memory-open-temp" href="/api/memory/raw/temp" target="_blank" rel="noopener">Abrir memorytemp.md</a>
+          </div>
+          <details class="memory-raw">
+            <summary>Ver conteúdo bruto</summary>
+            <pre id="memory-raw-content"></pre>
+          </details>
+        </div>
+        <div id="memory-log-section" hidden>
+          <h3 class="group">Últimas revisões</h3>
+          <ul class="plain-list" id="memory-log"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-metas" aria-labelledby="h-metas">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-metas">Metas</h2>
+        </header>
+        <form class="panel" id="goal-form">
+          <div class="field">
+            <label for="goal-title">Título</label>
+            <input type="text" id="goal-title" required>
+          </div>
+          <div class="field">
+            <label for="goal-detail">Detalhe</label>
+            <textarea id="goal-detail" rows="2"></textarea>
+          </div>
+          <div class="row">
+            <button type="submit" class="btn primary">Adicionar meta</button>
+          </div>
+        </form>
+        <h3 class="group">Ativas</h3>
+        <ul class="card-list" id="goal-list"></ul>
+        <h3 class="group">Concluídas</h3>
+        <ul class="card-list" id="goal-done"></ul>
+        <div id="goal-archived-wrap" hidden>
+          <h3 class="group">Arquivadas</h3>
+          <ul class="card-list" id="goal-archived"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-ideias" aria-labelledby="h-ideias">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-ideias">Ideias</h2>
+        </header>
+        <form class="inline-form" id="idea-form">
+          <label class="sr-only" for="idea-input">Nova ideia</label>
+          <input type="text" id="idea-input" placeholder="Escreva uma ideia" required>
+          <button type="submit" class="btn primary">Adicionar</button>
+        </form>
+        <h3 class="group">Novas</h3>
+        <ul class="card-list" id="idea-new"></ul>
+        <h3 class="group">Resolvidas</h3>
+        <ul class="card-list" id="idea-done"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="view-sites" aria-labelledby="h-sites">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-sites">Sites</h2>
+        </header>
+        <p class="hint">O bot registra aqui os endereços que consulta. Você também pode guardar sites para as próximas tarefas.</p>
+        <form class="panel" id="site-form">
+          <div class="field-row">
+            <div class="field">
+              <label for="site-name">Nome</label>
+              <input type="text" id="site-name" maxlength="80" placeholder="Ex.: Meu blog">
+            </div>
+            <div class="field">
+              <label for="site-url">Endereço</label>
+              <input type="text" id="site-url" inputmode="url" placeholder="https://exemplo.com" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="site-purpose">Para quê</label>
+            <input type="text" id="site-purpose" maxlength="160" placeholder="Ex.: Referência de pesquisa">
+          </div>
+          <div class="row">
+            <button type="submit" class="btn primary">Adicionar site</button>
+            <span class="feedback" id="sites-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+        <h3 class="group">Sites que o bot usa</h3>
+        <ul class="card-list" id="site-list"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="view-config" aria-labelledby="h-config">
+      <div class="settings">
+        <aside class="settings-nav" aria-label="Seções das configurações">
+          <h2 id="h-config">Configurações</h2>
+          <button type="button" class="set-tab active" data-set="geral">Geral</button>
+          <button type="button" class="set-tab" data-set="modelos">Modelos</button>
+          <button type="button" class="set-tab" data-set="noticias">Notícias</button>
+          <button type="button" class="set-tab" data-set="memoria">Memória</button>
+        </aside>
+        <div class="settings-body">
+          <div class="set-panel active" id="set-geral">
+            <h3>Geral</h3>
+            <div class="panel">
+              <p class="field-label">Tema</p>
+              <p class="hint">As cores valem para todas as telas e ficam salvas neste bot.</p>
+              <div class="themes" id="theme-grid" role="group" aria-label="Tema"></div>
+              <p class="feedback" id="theme-feedback" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div class="set-panel" id="set-modelos">
+            <h3>Modelos</h3>
+            <form id="model-form">
+              <div class="panel">
+                <p class="field-label">Modelo do chat</p>
+                <div class="field">
+                  <label for="model-chat-provider">Provider</label>
+                  <select id="model-chat-provider"></select>
+                </div>
+                <div class="field">
+                  <label for="model-chat-model">Modelo</label>
+                  <select id="model-chat-model"></select>
+                </div>
+              </div>
+              <div class="panel">
+                <p class="field-label">Modelo de fundo</p>
+                <p class="hint">Usado para revisar a memória e nas tarefas agendadas.</p>
+                <div class="field">
+                  <label for="model-bg-provider">Provider</label>
+                  <select id="model-bg-provider"></select>
+                </div>
+                <div class="field">
+                  <label for="model-bg-model">Modelo</label>
+                  <select id="model-bg-model"></select>
+                </div>
+              </div>
+              <div class="row">
+                <button type="submit" class="btn primary">Salvar modelos</button>
+                <button type="button" id="models-reload" class="btn">Recarregar lista</button>
+                <span class="feedback" id="model-feedback" role="status" aria-live="polite"></span>
+              </div>
+            </form>
+          </div>
+
+          <div class="set-panel" id="set-noticias">
+            <h3>Notícias</h3>
+            <form id="config-news-form">
+              <div class="panel">
+                <div class="field">
+                  <label for="config-prompt">Prompt de notícias</label>
+                  <input type="text" id="config-prompt">
+                </div>
+                <div class="field">
+                  <label for="config-interests">Interesses</label>
+                  <textarea id="config-interests" rows="3"></textarea>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="config-at">Horário diário</label>
+                    <input type="time" id="config-at">
+                  </div>
+                  <label class="check" for="config-enabled">
+                    <input type="checkbox" id="config-enabled">
+                    <span>Notícias diárias ativas</span>
+                  </label>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar notícias</button>
+                  <span class="feedback" id="config-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="set-panel" id="set-memoria">
+            <h3>Memória</h3>
+            <form id="config-memory-form">
+              <div class="panel">
+                <p class="field-label">Evolução automática</p>
+                <label class="check" for="config-memory-auto">
+                  <input type="checkbox" id="config-memory-auto">
+                  <span>Revisar a memória depois de cada resposta</span>
+                </label>
+                <p class="hint">O modelo de fundo lê a memória atual e a última troca de mensagens, e grava uma versão incrementada em memory.md e memorytemp.md.</p>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar memória</button>
+                  <span class="feedback" id="config-memory-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="scrim" id="drawer-scrim" hidden></div>
+  <aside class="drawer" id="threads-drawer" aria-label="Conversas" hidden>
+    <div class="drawer-head">
+      <label class="sr-only" for="thread-search">Pesquisar conversas</label>
+      <input type="search" id="thread-search" placeholder="Pesquisar">
+      <button type="button" class="icon-btn" id="threads-close" aria-label="Fechar conversas" title="Fechar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p class="drawer-label">Principal</p>
+    <button type="button" class="thread-open main" data-thread="main" id="thread-main-item">Conversa principal</button>
+    <div class="drawer-row">
+      <p class="drawer-label">Conversas paralelas</p>
+      <button type="button" class="icon-btn" id="thread-new" aria-label="Nova conversa paralela" title="Nova conversa paralela">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <ul class="thread-list" id="thread-list"></ul>
+    <p class="drawer-note">As paralelas ficam separadas da principal e compartilham a mesma memória.</p>
+  </aside>
+</div>
+<script src="/app.js" defer></script>
+</body>
+</html>

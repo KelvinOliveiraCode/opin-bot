@@ -1,0 +1,757 @@
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { clampConfig, deepMerge, loadConfig, saveConfig } from "./lib/config.mjs";
+import { Store } from "./lib/store.mjs";
+import { PiClient, listPiModels } from "./lib/pi.mjs";
+import { collectNews } from "./lib/news.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8"
+};
+
+const PERSONA = [
+  "Você é o OPIN BOT, o assistente pessoal do usuário neste computador.",
+  "Responda em português do Brasil, direto, útil e sem enrolação.",
+  "Você conversa com o usuário pelo chat do OPIN BOT. Neste chat você não executa comandos, não edita arquivos e não navega; apenas responde, orienta e ajuda a pensar.",
+  "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
+  "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
+  "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
+].join(" ");
+
+const MEMORY_PERSONA = [
+  "Você é o consolidador de memória do OPIN BOT.",
+  "Recebe a memória atual do usuário e a última troca de mensagens entre usuário e assistente.",
+  "Atualize a memória de forma incremental: preserve o que já existe, corrija contradições, remova o que ficou obsoleto e acrescente apenas fatos duráveis e úteis sobre o usuário, preferências, projetos, rotinas e decisões.",
+  "A memória principal guarda fatos duradouros. A memória temporária guarda notas de curto prazo ligadas ao momento atual.",
+  "Não invente nada. Não copie a conversa inteira. Escreva em português do Brasil, em texto simples, curto e objetivo.",
+  "Se nada novo e durável aparecer, devolva a memória como está.",
+  "Responda somente com um JSON válido no formato {\"main\":\"...\",\"temp\":\"...\"}, sem comentários e sem cercas de código."
+].join(" ");
+
+const MEMORY_MAIN_MARKER = "<!-- pi-memory: general -->";
+const MEMORY_TEMP_MARKER = "<!-- pi-memory-session: opin-bot-main -->";
+
+export function buildMemoryPrompt(current, userText, assistantText) {
+  return [
+    "[Memória principal atual]",
+    String(current?.main || "").trim().slice(0, 10000) || "(vazia)",
+    "",
+    "[Memória temporária atual]",
+    String(current?.temp || "").trim().slice(0, 4000) || "(vazia)",
+    "",
+    "[Última mensagem do usuário]",
+    String(userText || "").trim().slice(0, 4000),
+    "",
+    "[Última resposta do assistente]",
+    String(assistantText || "").trim().slice(0, 6000),
+    "",
+    "Devolva apenas o JSON com a memória atualizada."
+  ].join("\n");
+}
+
+export function parseMemoryUpdate(rawText, current = { main: "", temp: "" }) {
+  let text = String(rawText || "").trim();
+  if (!text) return null;
+  text = text
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  let obj;
+  try {
+    obj = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== "object") return null;
+  const pick = (v) => (typeof v === "string" ? v.trim() : null);
+  let main = pick(obj.main);
+  let temp = pick(obj.temp);
+  if (main === null && temp === null) return null;
+  const currentMain = String(current?.main || "").trim();
+  if (main === null || (main === "" && currentMain)) main = currentMain;
+  if (temp === null) temp = String(current?.temp || "").trim();
+  main = String(main).slice(0, 12000).trim();
+  temp = String(temp).slice(0, 4000).trim();
+  return { main, temp };
+}
+
+function preserveMarker(nextText, previousText, fallback) {
+  const prevFirst = String(previousText || "").split(/\r?\n/)[0].trim();
+  const marker = /^<!--\s*pi-memory[^>]*-->$/.test(prevFirst) && fallback === MEMORY_MAIN_MARKER ? prevFirst : fallback;
+  const body = String(nextText || "")
+    .replace(/^\s*<!--\s*pi-memory[^>]*-->\s*/, "")
+    .trim();
+  return body ? `${marker}\n${body}\n` : `${marker}\n`;
+}
+
+function localDateKey(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function localTimeKey(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(body);
+}
+
+async function readBody(req, maxBytes = 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const err = new Error("corpo grande demais");
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    const err = new Error("JSON inválido");
+    err.status = 400;
+    throw err;
+  }
+}
+
+export function createApp(options = {}) {
+  const rootDir = options.rootDir || __dirname;
+  const configPath = options.configPath || path.join(rootDir, "config.json");
+  const dataDir = options.dataDir || path.join(rootDir, "data");
+  const memoryDir = options.memoryDir || path.join(os.homedir(), ".pi", "agent");
+  const publicDir = options.publicDir || path.join(rootDir, "public");
+  const piFactory = options.piFactory || ((opts) => new PiClient(opts));
+  const collector = options.collector || collectNews;
+  const modelsProvider = options.modelsProvider || listPiModels;
+  const autoStartScheduler = options.autoStartScheduler !== false;
+
+  let cfg = loadConfig(configPath);
+  const store = new Store(dataDir, memoryDir);
+
+  const bot = { status: "ocioso", activity: "" };
+  const sseClients = new Set();
+
+  function snapshot() {
+    return {
+      now: new Date().toISOString(),
+      bot: { name: "OPIN BOT", ...bot },
+      config: cfg,
+      memory: store.readMemory(),
+      conversations: store.listConversations(),
+      goals: store.state.goals,
+      ideas: store.state.ideas,
+      reminders: store.state.reminders,
+      sites: store.state.sites,
+      memoryFiles: {
+        main: store.memoryMainPath,
+        temp: store.memoryTempPath
+      },
+      news: store.state.news,
+      activity: store.state.activity,
+      memoryUpdatedAt: store.state.meta.memoryUpdatedAt || null
+    };
+  }
+
+  function broadcast(type, data) {
+    const frame = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(frame);
+      } catch {}
+    }
+  }
+
+  function broadcastState() {
+    broadcast("state", snapshot());
+  }
+
+  function setBot(status, activity) {
+    bot.status = status;
+    bot.activity = activity || "";
+    broadcastState();
+  }
+
+  function logActivity(kind, text) {
+    store.addActivity(kind, text);
+  }
+
+  // ---------- Pi chat ----------
+  let pi = null;
+  let piConversationId = null;
+  let chatQueue = Promise.resolve();
+
+  async function stopPiInstance(client) {
+    if (client && typeof client.stop === "function") {
+      try {
+        await client.stop();
+      } catch {}
+    }
+  }
+
+  async function getPi(conversationId) {
+    if (pi && pi.running && piConversationId === conversationId) return pi;
+    if (pi) {
+      const old = pi;
+      pi = null;
+      piConversationId = null;
+      await stopPiInstance(old);
+    }
+    const chatModel = cfg.model.chat;
+    const sessionId = conversationId === "main" ? "opin-bot-main" : `opin-bot-${conversationId}`;
+    const client = piFactory({
+      cwd: rootDir,
+      provider: chatModel.provider,
+      model: chatModel.model,
+      sessionId,
+      ephemeral: false,
+      extraArgs: ["--system-prompt", PERSONA, "--no-tools", "--no-extensions"],
+      timeoutMs: 180000
+    });
+    if (typeof client.start === "function") await client.start();
+    pi = client;
+    piConversationId = conversationId;
+    return client;
+  }
+
+  function resetPi() {
+    const old = pi;
+    pi = null;
+    piConversationId = null;
+    if (old && typeof old.stop === "function") {
+      try {
+        Promise.resolve(old.stop()).catch(() => {});
+      } catch {}
+    }
+  }
+
+  function enqueueChat(job) {
+    const normalized = typeof job === "string" ? { conversationId: "main", message: job } : job;
+    chatQueue = chatQueue
+      .then(() => handleChat(normalized))
+      .catch((err) => {
+        console.error("[opin-bot] falha na fila do chat:", err?.message || err);
+      });
+    return chatQueue;
+  }
+
+  async function handleChat({ conversationId = "main", message }) {
+    if (!store.getConversation(conversationId)) return;
+    setBot("trabalhando", "lendo sua mensagem");
+    let reply = null;
+    try {
+      const client = await getPi(conversationId);
+      setBot("trabalhando", "pensando");
+      const memory = store.readMemory();
+      const contextParts = [];
+      if (memory.main.trim()) contextParts.push(`[Memória principal do usuário]\n${memory.main.trim().slice(0, 6000)}`);
+      if (memory.temp.trim()) contextParts.push(`[Memória temporária da sessão]\n${memory.temp.trim().slice(0, 3000)}`);
+      const promptText = contextParts.length ? `${contextParts.join("\n\n")}\n\n[Mensagem do usuário]\n${message}` : message;
+      const result = await client.prompt(promptText, {
+        onDelta: (delta) => broadcast("chat_delta", { conversationId, text: delta })
+      });
+      const text = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
+      store.addMessage(conversationId, "assistant", text);
+      logActivity("chat", conversationId === "main" ? "Respondeu no chat principal" : "Respondeu em conversa paralela");
+      broadcast("chat_done", { conversationId, text });
+      broadcastState();
+      reply = text;
+    } catch (err) {
+      const detail = String(err?.message || err).slice(0, 400);
+      console.error("[opin-bot] erro no chat:", detail);
+      const notice = `Não consegui falar com o motor Pi agora. Detalhe: ${detail}`;
+      store.addMessage(conversationId, "assistant", notice);
+      logActivity("chat_error", "Falha ao chamar o Pi");
+      resetPi();
+      broadcast("chat_done", { conversationId, text: notice });
+      broadcastState();
+    } finally {
+      setBot("ocioso", "");
+    }
+    if (reply) scheduleMemoryUpdate(message, reply);
+  }
+
+  // ---------- memória incremental ----------
+  let memoryQueue = Promise.resolve();
+
+  async function runMemoryUpdate(userText, assistantText) {
+    const bgModel = cfg.model.background || cfg.model.chat;
+    const client = piFactory({
+      cwd: rootDir,
+      provider: bgModel.provider,
+      model: bgModel.model,
+      ephemeral: true,
+      extraArgs: ["--system-prompt", MEMORY_PERSONA, "--no-tools", "--no-extensions"],
+      timeoutMs: 120000
+    });
+    let raw = "";
+    try {
+      if (client && typeof client.start === "function") await client.start();
+      const result = await client.prompt(buildMemoryPrompt(store.readMemory(), userText, assistantText));
+      raw = String(result?.text || "");
+    } finally {
+      await stopPiInstance(client);
+    }
+    const current = store.readMemory();
+    const parsed = parseMemoryUpdate(raw, current);
+    if (!parsed) {
+      logActivity("memory_error", "O modelo de fundo não devolveu uma memória válida");
+      broadcastState();
+      return;
+    }
+    const nextMain = preserveMarker(parsed.main, current.main, MEMORY_MAIN_MARKER);
+    const nextTemp = preserveMarker(parsed.temp, current.temp, MEMORY_TEMP_MARKER);
+    if (nextMain === current.main && nextTemp === current.temp) return;
+    store.writeMemory({ main: nextMain, temp: nextTemp });
+    store.markMemoryUpdated();
+    logActivity("memory", "Memória revisada pelo modelo de fundo");
+    broadcast("memory_updated", { updatedAt: store.state.meta.memoryUpdatedAt });
+    broadcastState();
+  }
+
+  function scheduleMemoryUpdate(userText, assistantText) {
+    if (!cfg.memory || cfg.memory.autoUpdate === false) return memoryQueue;
+    memoryQueue = memoryQueue
+      .then(() => runMemoryUpdate(userText, assistantText))
+      .catch((err) => {
+        console.error("[opin-bot] falha ao consolidar memória:", err?.message || err);
+        try {
+          logActivity("memory_error", "Falha ao revisar a memória: " + String(err?.message || err).slice(0, 160));
+          broadcastState();
+        } catch {}
+      });
+    return memoryQueue;
+  }
+
+  // ---------- notícias ----------
+  let refreshingNews = false;
+
+  async function refreshNews({ reason = "manual" } = {}) {
+    if (refreshingNews) return { accepted: true, already: true };
+    refreshingNews = true;
+    setBot("trabalhando", "buscando notícias");
+    try {
+      const result = await collector({
+        prompt: cfg.news.prompt,
+        interests: cfg.news.interests,
+        limit: cfg.news.limit
+      });
+      const items = Array.isArray(result?.items) ? result.items : [];
+      store.setNews(items, Array.isArray(result?.queries) ? result.queries : []);
+      if (Array.isArray(result?.sources) && result.sources.length) {
+        store.recordSiteUses(result.sources, "Notícias");
+      }
+      logActivity("news", `Buscou ${items.length} notícia${items.length === 1 ? "" : "s"} (${reason})`);
+      broadcast("news_done", { count: items.length });
+    } catch (err) {
+      const detail = String(err?.message || err).slice(0, 300);
+      console.error("[opin-bot] erro nas notícias:", detail);
+      logActivity("news_error", `Falha ao buscar notícias: ${detail}`);
+    } finally {
+      refreshingNews = false;
+      setBot("ocioso", "");
+    }
+    return { accepted: true };
+  }
+
+  // ---------- agendador ----------
+  let schedulerTimer = null;
+  const reminderLocks = new Set();
+
+  async function tickScheduler(now = new Date()) {
+    const dateKey = localDateKey(now);
+    const timeKey = localTimeKey(now);
+
+    if (cfg.news.enabled && cfg.news.at === timeKey && store.state.meta.lastNewsDate !== dateKey) {
+      store.markNewsRun(dateKey);
+      await refreshNews({ reason: "agenda" });
+    }
+
+    for (const reminder of store.state.reminders) {
+      if (reminder.done || reminderLocks.has(reminder.id)) continue;
+      const due = new Date(reminder.at);
+      if (!Number.isNaN(due.getTime()) && due.getTime() <= now.getTime()) {
+        reminderLocks.add(reminder.id);
+        reminder.done = true;
+        store.addChat("assistant", `Lembrete: ${reminder.text}`);
+        logActivity("reminder", `Entregou lembrete: ${reminder.text}`);
+        broadcastState();
+      }
+    }
+  }
+
+  function startScheduler() {
+    if (schedulerTimer) return;
+    schedulerTimer = setInterval(() => {
+      tickScheduler().catch((err) => console.error("[opin-bot] agendador:", err?.message || err));
+    }, 15000);
+    schedulerTimer.unref?.();
+  }
+
+  // ---------- modelos do Pi ----------
+  let modelsCache = null;
+
+  function fallbackModelGroups() {
+    const groups = [];
+    for (const role of ["chat", "background"]) {
+      const m = cfg.model[role];
+      if (!m || !m.provider || !m.model) continue;
+      let group = groups.find((g) => g.provider === m.provider);
+      if (!group) {
+        group = { provider: m.provider, models: [] };
+        groups.push(group);
+      }
+      if (!group.models.some((x) => x.id === m.model)) group.models.push({ id: m.model });
+    }
+    return groups;
+  }
+
+  async function getModels() {
+    const now = Date.now();
+    if (!modelsCache || now - modelsCache.at > (modelsCache.error ? 60000 : 300000)) {
+      try {
+        const result = await modelsProvider({ cwd: rootDir });
+        const groups = Array.isArray(result?.groups) ? result.groups : [];
+        if (!groups.length) throw new Error("lista vazia");
+        modelsCache = { at: now, groups, error: "" };
+      } catch (err) {
+        modelsCache = { at: now, groups: null, error: String(err?.message || err).slice(0, 200) };
+      }
+    }
+    if (modelsCache.groups) return { groups: modelsCache.groups };
+    return { groups: fallbackModelGroups(), error: modelsCache.error || "não foi possível listar os modelos do Pi" };
+  }
+
+  // ---------- HTTP ----------
+  function serveStatic(res, pathname) {
+    const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+    const target = path.resolve(publicDir, rel);
+    if (!target.startsWith(path.resolve(publicDir) + path.sep) && target !== path.resolve(publicDir, "index.html")) {
+      sendJson(res, 403, { error: "proibido" });
+      return true;
+    }
+    let data;
+    try {
+      data = fs.readFileSync(target);
+    } catch {
+      return false;
+    }
+    const type = MIME[path.extname(target).toLowerCase()] || "application/octet-stream";
+    res.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+    res.end(data);
+    return true;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      const pathname = decodeURIComponent(url.pathname);
+      const method = req.method || "GET";
+
+      if (pathname.startsWith("/api/")) {
+        return await handleApi(req, res, pathname, method);
+      }
+      if (method === "GET" && serveStatic(res, pathname)) return;
+      sendJson(res, 404, { error: "não encontrado" });
+    } catch (err) {
+      const status = err?.status || 500;
+      if (status >= 500) console.error("[opin-bot] erro HTTP:", err?.stack || err);
+      if (!res.headersSent) sendJson(res, status, { error: String(err?.message || err) });
+      else res.end();
+    }
+  });
+
+  async function handleApi(req, res, pathname, method) {
+    if (method === "GET" && pathname === "/api/state") return sendJson(res, 200, snapshot());
+
+    if (method === "GET" && pathname === "/api/models") {
+      const data = await getModels();
+      return sendJson(res, 200, data);
+    }
+
+    if (method === "GET" && pathname === "/api/events") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive"
+      });
+      res.write("retry: 3000\n\n");
+      res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
+      sseClients.add(res);
+      const ping = setInterval(() => {
+        try {
+          res.write(": ping\n\n");
+        } catch {}
+      }, 20000);
+      ping.unref?.();
+      req.on("close", () => {
+        clearInterval(ping);
+        sseClients.delete(res);
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/chat") {
+      const body = await readBody(req);
+      const message = String(body.message || "").trim();
+      const conversationId = String(body.conversationId || "main");
+      if (!message) return sendJson(res, 400, { error: "mensagem vazia" });
+      const conv = store.getConversation(conversationId);
+      if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
+      store.addMessage(conversationId, "user", message);
+      if (conv.parallel && !conv.title.trim()) store.autoTitleConversation(conversationId, message);
+      broadcastState();
+      sendJson(res, 200, { accepted: true, conversationId });
+      enqueueChat({ conversationId, message });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/conversations") {
+      const body = await readBody(req);
+      const conv = store.createConversation(typeof body.title === "string" ? body.title : "");
+      logActivity("conversation", "Nova conversa paralela");
+      broadcastState();
+      return sendJson(res, 201, conv);
+    }
+
+    let m = /^\/api\/conversations\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      if (m[1] === "main") return sendJson(res, 400, { error: "a conversa principal não pode ser renomeada" });
+      const conv = store.renameConversation(m[1], typeof body.title === "string" ? body.title : "");
+      if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, conv);
+    }
+    if (m && method === "DELETE") {
+      if (m[1] === "main") return sendJson(res, 400, { error: "a conversa principal não pode ser excluída" });
+      const ok = store.deleteConversation(m[1]);
+      if (!ok) return sendJson(res, 404, { error: "conversa não encontrada" });
+      if (piConversationId === m[1]) resetPi();
+      logActivity("conversation", "Conversa paralela excluída");
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/memory") {
+      const body = await readBody(req);
+      const memory = store.writeMemory({ main: typeof body.main === "string" ? body.main : undefined, temp: typeof body.temp === "string" ? body.temp : undefined });
+      broadcastState();
+      return sendJson(res, 200, { ok: true, memory });
+    }
+
+    const memoryRaw = /^\/api\/memory\/raw\/(main|temp)$/.exec(pathname);
+    if (memoryRaw && method === "GET") {
+      const which = memoryRaw[1];
+      const text = store.readMemory()[which] || "";
+      const filename = which === "main" ? "memory.md" : "memorytemp.md";
+      res.writeHead(200, {
+        "content-type": "text/markdown; charset=utf-8",
+        "content-disposition": `inline; filename="${filename}"`,
+        "cache-control": "no-store"
+      });
+      return res.end(text);
+    }
+
+    if (method === "POST" && pathname === "/api/sites") {
+      const body = await readBody(req);
+      const site = store.addSite({
+        name: typeof body.name === "string" ? body.name : "",
+        url: typeof body.url === "string" ? body.url : "",
+        purpose: typeof body.purpose === "string" ? body.purpose : ""
+      });
+      logActivity("site", `Site adicionado: ${site.name}`);
+      broadcastState();
+      return sendJson(res, 201, site);
+    }
+
+    const siteMatch = /^\/api\/sites\/([^/]+)$/.exec(pathname);
+    if (siteMatch && method === "DELETE") {
+      const ok = store.deleteSite(siteMatch[1]);
+      if (!ok) return sendJson(res, 404, { error: "site não encontrado" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/goals") {
+      const body = await readBody(req);
+      if (!String(body.title || "").trim()) return sendJson(res, 400, { error: "título obrigatório" });
+      const goal = store.addGoal(body);
+      logActivity("goal", `Nova meta: ${goal.title}`);
+      broadcastState();
+      return sendJson(res, 201, goal);
+    }
+
+    m = /^\/api\/goals\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      const goal = store.updateGoal(m[1], body);
+      if (!goal) return sendJson(res, 404, { error: "meta não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, goal);
+    }
+    if (m && method === "DELETE") {
+      const ok = store.deleteGoal(m[1]);
+      if (!ok) return sendJson(res, 404, { error: "meta não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/ideas") {
+      const body = await readBody(req);
+      if (!String(body.text || "").trim()) return sendJson(res, 400, { error: "texto obrigatório" });
+      const idea = store.addIdea(body.text);
+      logActivity("idea", "Nova ideia registrada");
+      broadcastState();
+      return sendJson(res, 201, idea);
+    }
+
+    m = /^\/api\/ideas\/([^/]+)$/.exec(pathname);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      const idea = store.resolveIdea(m[1], body.action);
+      if (!idea) return sendJson(res, 400, { error: "ideia ou ação inválida" });
+      logActivity("idea", `Ideia ${idea.status}: ${idea.text.slice(0, 80)}`);
+      broadcastState();
+      return sendJson(res, 200, idea);
+    }
+
+    if (method === "POST" && pathname === "/api/reminders") {
+      const body = await readBody(req);
+      if (!String(body.text || "").trim()) return sendJson(res, 400, { error: "texto obrigatório" });
+      const reminder = store.addReminder(body);
+      broadcastState();
+      return sendJson(res, 201, reminder);
+    }
+
+    if (method === "POST" && pathname === "/api/news/refresh") {
+      const body = await readBody(req);
+      let changed = false;
+      if (typeof body.prompt === "string") {
+        cfg.news.prompt = body.prompt;
+        changed = true;
+      }
+      if (typeof body.interests === "string") {
+        cfg.news.interests = body.interests;
+        changed = true;
+      }
+      if (changed) {
+        cfg = saveConfig(configPath, cfg);
+        broadcastState();
+      }
+      sendJson(res, 200, { accepted: true });
+      refreshNews({ reason: "manual" });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/config") {
+      const body = await readBody(req);
+      const previousChat = JSON.stringify(cfg.model.chat);
+      cfg = saveConfig(configPath, deepMerge(cfg, body));
+      if (JSON.stringify(cfg.model.chat) !== previousChat) resetPi();
+      broadcastState();
+      return sendJson(res, 200, { ok: true, config: cfg });
+    }
+
+    if (method === "GET" && pathname === "/api/config") return sendJson(res, 200, cfg);
+
+    return sendJson(res, 404, { error: "rota não encontrada" });
+  }
+
+  async function listen(portOverride) {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(portOverride ?? cfg.server.port, cfg.server.host, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    if (autoStartScheduler) startScheduler();
+    const address = server.address();
+    return { host: cfg.server.host, port: address.port, url: `http://${cfg.server.host}:${address.port}` };
+  }
+
+  async function close() {
+    if (schedulerTimer) clearInterval(schedulerTimer);
+    schedulerTimer = null;
+    for (const res of sseClients) {
+      try {
+        res.end();
+      } catch {}
+    }
+    sseClients.clear();
+    resetPi();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+
+  return {
+    server,
+    store,
+    get cfg() {
+      return cfg;
+    },
+    snapshot,
+    listen,
+    close,
+    tickScheduler,
+    refreshNews,
+    enqueueChat,
+    waitForMemory: () => memoryQueue,
+    async waitForIdle() {
+      await chatQueue;
+      for (;;) {
+        const pending = memoryQueue;
+        await pending;
+        await new Promise((resolve) => setImmediate(resolve));
+        if (pending === memoryQueue) break;
+      }
+    }
+  };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  const app = createApp();
+  app
+    .listen()
+    .then((addr) => {
+      console.log(`OPIN BOT em ${addr.url}`);
+    })
+    .catch((err) => {
+      if (err?.code === "EADDRINUSE") console.error(`Porta ${app.cfg.server.port} em uso. Feche a outra instância ou troque a porta em config.json.`);
+      else console.error("Falha ao subir o OPIN BOT:", err?.stack || err);
+      process.exit(1);
+    });
+  const shutdown = async () => {
+    try {
+      await app.close();
+    } catch {}
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
