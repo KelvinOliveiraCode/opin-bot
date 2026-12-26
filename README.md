@@ -4,6 +4,8 @@ Assistente pessoal local que usa o Pi Coding Agent como motor de raciocínio. O 
 
 Código: https://github.com/KelvinOliveiraCode/opin-bot
 
+Para continuar o desenvolvimento, leia `HANDOFF.md`, que guarda o estado, os comandos, as decisões e o que falta.
+
 ## Rodar
 
 1. No Desktop, abra `OPIN BOT.exe`. O executável verifica se o servidor está no ar, inicia o Node escondido a partir da pasta do projeto quando precisa e abre `http://127.0.0.1:4780` no navegador padrão do sistema (Helium nesta máquina). Ele também fica dentro da pasta do projeto e funciona nas duas posições.
