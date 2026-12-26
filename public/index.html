@@ -30,7 +30,7 @@
     <button type="button" class="rail-btn" data-view="memoria" aria-label="Memória" title="Memória">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
     </button>
-    <button type="button" class="rail-btn" data-view="metas" aria-label="Metas" title="Metas">
+    <button type="button" class="rail-btn" data-view="metas" aria-label="Metas e tarefas" title="Metas e tarefas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 6"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
     </button>
     <button type="button" class="rail-btn" data-view="ideias" aria-label="Ideias" title="Ideias">
@@ -38,6 +38,15 @@
     </button>
     <button type="button" class="rail-btn" data-view="sites" aria-label="Sites" title="Sites">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="aprovacoes" aria-label="Aprovações" title="Aprovações">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6z"/><polyline points="9 12 11.4 14.4 15.4 10"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="pesquisa" aria-label="Pesquisa" title="Pesquisa">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+    </button>
+    <button type="button" class="rail-btn" data-view="atividade" aria-label="Atividade" title="Atividade">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 20 9 4 6 12 2 12"/></svg>
     </button>
     <button type="button" class="rail-btn rail-end" data-view="config" aria-label="Configurações" title="Configurações">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
@@ -52,10 +61,43 @@
           <span id="current-thread-title">Conversa principal</span>
         </button>
         <div class="chat-top-right">
+          <button type="button" class="icon-btn" id="handoff-toggle" aria-label="Detalhes e handoff da conversa" aria-expanded="false" aria-controls="handoff-form" title="Detalhes e handoff">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2"/></svg>
+          </button>
           <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
           <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
         </div>
       </header>
+      <form class="handoff" id="handoff-form" hidden>
+        <div class="field-row">
+          <div class="field">
+            <label for="handoff-status">Status</label>
+            <select id="handoff-status">
+              <option value="ociosa">ociosa</option>
+              <option value="em andamento">em andamento</option>
+              <option value="aguardando você">aguardando você</option>
+              <option value="concluída">concluída</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="handoff-expert">Especialista</label>
+            <select id="handoff-expert"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="handoff-goal">Objetivo desta conversa</label>
+          <input type="text" id="handoff-goal" maxlength="200" placeholder="Ex.: Fechar o relatório trimestral">
+        </div>
+        <div class="field">
+          <label for="handoff-next">Próximo passo</label>
+          <textarea id="handoff-next" rows="2" maxlength="400" placeholder="O que falta para concluir"></textarea>
+        </div>
+        <div class="row">
+          <button type="submit" class="btn primary">Salvar detalhes</button>
+          <button type="button" class="btn" id="orchestrate-btn" title="Pedir a vários especialistas e juntar as respostas">Orquestrar especialistas</button>
+          <span class="feedback" id="handoff-feedback" role="status" aria-live="polite"></span>
+        </div>
+      </form>
       <div class="chat-scroll" id="chat-scroll">
         <div class="chat" id="chat-log" role="log" aria-live="polite" aria-relevant="additions text"></div>
       </div>
@@ -75,6 +117,7 @@
           <button type="button" id="news-refresh" class="btn primary">Buscar agora</button>
         </header>
         <p class="hint" id="news-updated">Ainda não buscado.</p>
+        <p class="hint" id="news-saved-hint"></p>
         <div class="panel">
           <div class="field">
             <label for="news-prompt-inline">Prompt de busca</label>
@@ -90,6 +133,25 @@
           </div>
         </div>
         <ul class="news-list" id="news-list"></ul>
+        <h3 class="group">Feeds RSS</h3>
+        <p class="hint">A busca combina o Google News com os feeds ativos e descarta repetidos.</p>
+        <form class="panel" id="feed-form">
+          <div class="field-row">
+            <div class="field">
+              <label for="feed-name">Nome</label>
+              <input type="text" id="feed-name" maxlength="80" placeholder="Ex.: G1">
+            </div>
+            <div class="field">
+              <label for="feed-url">Endereço do feed</label>
+              <input type="text" id="feed-url" inputmode="url" placeholder="https://exemplo.com/rss" required>
+            </div>
+          </div>
+          <div class="row">
+            <button type="submit" class="btn primary">Adicionar feed</button>
+            <span class="feedback" id="feed-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+        <ul class="card-list" id="feed-list"></ul>
       </div>
     </section>
 
@@ -113,6 +175,24 @@
             <textarea id="memory-temp" rows="5"></textarea>
           </div>
         </div>
+        <div class="panel">
+          <div class="field">
+            <label for="memory-search">Buscar na memória</label>
+            <form class="inline-form" id="memory-search-form">
+              <input type="search" id="memory-search" placeholder="Termo ou assunto">
+              <button type="submit" class="btn" id="memory-search-btn">Buscar</button>
+            </form>
+            <ul class="plain-list" id="memory-search-results"></ul>
+          </div>
+          <div class="field">
+            <label for="memory-forget">Esquecer termo</label>
+            <div class="inline-form">
+              <input type="text" id="memory-forget" placeholder="Frase ou assunto a remover">
+              <button type="button" class="btn" id="memory-forget-btn">Esquecer</button>
+            </div>
+            <p class="feedback" id="memory-edit-feedback" role="status" aria-live="polite"></p>
+          </div>
+        </div>
         <div class="panel memory-file">
           <p class="field-label">Arquivo da memória</p>
           <p class="hint" id="memory-file-path"></p>
@@ -125,6 +205,10 @@
             <pre id="memory-raw-content"></pre>
           </details>
         </div>
+        <div id="memory-history-section" hidden>
+          <h3 class="group">Versões anteriores</h3>
+          <ul class="plain-list" id="memory-history-list"></ul>
+        </div>
         <div id="memory-log-section" hidden>
           <h3 class="group">Últimas revisões</h3>
           <ul class="plain-list" id="memory-log"></ul>
@@ -135,11 +219,11 @@
     <section class="view" id="view-metas" aria-labelledby="h-metas">
       <div class="page">
         <header class="page-head">
-          <h2 id="h-metas">Metas</h2>
+          <h2 id="h-metas">Metas e tarefas</h2>
         </header>
         <form class="panel" id="goal-form">
           <div class="field">
-            <label for="goal-title">Título</label>
+            <label for="goal-title">Título da meta</label>
             <input type="text" id="goal-title" required>
           </div>
           <div class="field">
@@ -150,9 +234,17 @@
             <button type="submit" class="btn primary">Adicionar meta</button>
           </div>
         </form>
-        <h3 class="group">Ativas</h3>
+        <h3 class="group">Tarefas</h3>
+        <form class="inline-form" id="task-form">
+          <label class="sr-only" for="task-input">Nova tarefa</label>
+          <input type="text" id="task-input" placeholder="Nova tarefa" maxlength="400" required>
+          <button type="submit" class="btn primary">Adicionar</button>
+        </form>
+        <p class="feedback" id="task-feedback" role="status" aria-live="polite"></p>
+        <ul class="card-list" id="task-list"></ul>
+        <h3 class="group">Metas ativas</h3>
         <ul class="card-list" id="goal-list"></ul>
-        <h3 class="group">Concluídas</h3>
+        <h3 class="group">Metas concluídas</h3>
         <ul class="card-list" id="goal-done"></ul>
         <div id="goal-archived-wrap" hidden>
           <h3 class="group">Arquivadas</h3>
@@ -209,14 +301,69 @@
       </div>
     </section>
 
+    <section class="view" id="view-aprovacoes" aria-labelledby="h-aprovacoes">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-aprovacoes">Aprovações</h2>
+          <span class="feedback" id="approval-feedback" role="status" aria-live="polite"></span>
+        </header>
+        <p class="hint">Ações propostas pelo bot esperam sua decisão. Regras permanentes decidem sozinhas as próximas do mesmo tipo e padrão.</p>
+        <label class="check remember-check" for="approval-remember">
+          <input type="checkbox" id="approval-remember">
+          <span>Lembrar como regra permanente ao decidir</span>
+        </label>
+        <h3 class="group">Pendentes</h3>
+        <ul class="card-list" id="approval-pending"></ul>
+        <h3 class="group">Histórico</h3>
+        <ul class="card-list" id="approval-history"></ul>
+        <h3 class="group">Regras permanentes</h3>
+        <ul class="plain-list" id="rule-list"></ul>
+        <h3 class="group">Auditoria</h3>
+        <ul class="plain-list" id="audit-list"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="view-pesquisa" aria-labelledby="h-pesquisa">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-pesquisa">Pesquisa</h2>
+        </header>
+        <p class="hint">Pesquisa de fundo somente leitura: consulta as mesmas fontes das notícias, lê trechos de páginas públicas e entrega o resumo na conversa principal.</p>
+        <form class="inline-form" id="research-form">
+          <label class="sr-only" for="research-query">Consulta</label>
+          <input type="text" id="research-query" placeholder="O que pesquisar" maxlength="200" required>
+          <button type="submit" class="btn primary">Pesquisar</button>
+        </form>
+        <p class="feedback" id="research-feedback" role="status" aria-live="polite"></p>
+        <ul class="card-list" id="research-list"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="view-atividade" aria-labelledby="h-atividade">
+      <div class="page">
+        <header class="page-head">
+          <h2 id="h-atividade">Atividade</h2>
+        </header>
+        <p class="hint" id="activity-summary"></p>
+        <ul class="plain-list activity-list" id="activity-list"></ul>
+      </div>
+    </section>
+
     <section class="view" id="view-config" aria-labelledby="h-config">
       <div class="settings">
-        <aside class="settings-nav" aria-label="Seções das configurações">
+        <aside class="settings-nav" role="tablist" aria-label="Seções das configurações">
           <h2 id="h-config">Configurações</h2>
           <button type="button" class="set-tab active" data-set="geral">Geral</button>
           <button type="button" class="set-tab" data-set="modelos">Modelos</button>
+          <button type="button" class="set-tab" data-set="persona">Persona</button>
           <button type="button" class="set-tab" data-set="noticias">Notícias</button>
+          <button type="button" class="set-tab" data-set="proatividade">Proatividade</button>
+          <button type="button" class="set-tab" data-set="rotinas">Rotinas</button>
           <button type="button" class="set-tab" data-set="memoria">Memória</button>
+          <button type="button" class="set-tab" data-set="permissoes">Permissões</button>
+          <button type="button" class="set-tab" data-set="remoto">Remoto</button>
+          <button type="button" class="set-tab" data-set="especialistas">Especialistas</button>
+          <button type="button" class="set-tab" data-set="custo">Custo</button>
         </aside>
         <div class="settings-body">
           <div class="set-panel active" id="set-geral">
@@ -263,6 +410,34 @@
             </form>
           </div>
 
+          <div class="set-panel" id="set-persona">
+            <h3>Persona</h3>
+            <form id="persona-form">
+              <div class="panel">
+                <div class="field">
+                  <label for="persona-name">Nome</label>
+                  <input type="text" id="persona-name" maxlength="40">
+                </div>
+                <div class="field">
+                  <label for="persona-language">Idioma</label>
+                  <input type="text" id="persona-language" maxlength="60">
+                </div>
+                <div class="field">
+                  <label for="persona-tone">Tom</label>
+                  <input type="text" id="persona-tone" maxlength="200">
+                </div>
+                <div class="field">
+                  <label for="persona-guidelines">Orientações extras</label>
+                  <textarea id="persona-guidelines" rows="4" maxlength="2000"></textarea>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar persona</button>
+                  <span class="feedback" id="persona-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+
           <div class="set-panel" id="set-noticias">
             <h3>Notícias</h3>
             <form id="config-news-form">
@@ -293,6 +468,91 @@
             </form>
           </div>
 
+          <div class="set-panel" id="set-proatividade">
+            <h3>Proatividade</h3>
+            <form id="proactivity-form">
+              <div class="panel">
+                <p class="field-label">Brief diário</p>
+                <label class="check" for="briefing-enabled">
+                  <input type="checkbox" id="briefing-enabled">
+                  <span>Entregar brief proativo no chat</span>
+                </label>
+                <div class="field">
+                  <label for="briefing-at">Horário do brief</label>
+                  <input type="time" id="briefing-at">
+                </div>
+                <p class="field-label">Nível de interrupção</p>
+                <div class="field">
+                  <label class="sr-only" for="proactivity-level">Nível</label>
+                  <select id="proactivity-level">
+                    <option value="baixo">baixo</option>
+                    <option value="normal">normal</option>
+                    <option value="alto">alto</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="quiet-start">Silêncio início</label>
+                    <input type="time" id="quiet-start">
+                  </div>
+                  <div class="field">
+                    <label for="quiet-end">Silêncio fim</label>
+                    <input type="time" id="quiet-end">
+                  </div>
+                  <div class="field">
+                    <label for="proactivity-cap">Máximo de briefs por dia</label>
+                    <input type="number" id="proactivity-cap" min="0" max="20">
+                  </div>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar proatividade</button>
+                  <button type="button" class="btn" id="brief-run">Entregar brief agora</button>
+                  <span class="feedback" id="proactivity-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="set-panel" id="set-rotinas">
+            <h3>Rotinas</h3>
+            <form id="routine-form">
+              <div class="panel">
+                <div class="field">
+                  <label for="routine-title">Título</label>
+                  <input type="text" id="routine-title" maxlength="80" required>
+                </div>
+                <div class="field">
+                  <label for="routine-instruction">Instrução</label>
+                  <textarea id="routine-instruction" rows="3" maxlength="2000"></textarea>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="routine-at">Horário</label>
+                    <input type="time" id="routine-at" value="09:00">
+                  </div>
+                  <div class="field">
+                    <span class="field-label">Dias</span>
+                    <div class="days" id="routine-days">
+                      <label class="check day-check"><input type="checkbox" value="0"><span>Dom</span></label>
+                      <label class="check day-check"><input type="checkbox" value="1"><span>Seg</span></label>
+                      <label class="check day-check"><input type="checkbox" value="2"><span>Ter</span></label>
+                      <label class="check day-check"><input type="checkbox" value="3"><span>Qua</span></label>
+                      <label class="check day-check"><input type="checkbox" value="4"><span>Qui</span></label>
+                      <label class="check day-check"><input type="checkbox" value="5"><span>Sex</span></label>
+                      <label class="check day-check"><input type="checkbox" value="6"><span>Sáb</span></label>
+                    </div>
+                  </div>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Adicionar rotina</button>
+                  <span class="feedback" id="routine-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+            <p class="hint">Sem dias marcados, a rotina roda todos os dias. O modelo de fundo executa a instrução com o contexto atual e entrega o resumo no chat.</p>
+            <ul class="card-list" id="routine-list"></ul>
+          </div>
+
           <div class="set-panel" id="set-memoria">
             <h3>Memória</h3>
             <form id="config-memory-form">
@@ -310,13 +570,114 @@
               </div>
             </form>
           </div>
+
+          <div class="set-panel" id="set-permissoes">
+            <h3>Permissões</h3>
+            <form id="sandbox-form">
+              <div class="panel">
+                <label class="check" for="sandbox-research">
+                  <input type="checkbox" id="sandbox-research">
+                  <span>Permitir pesquisa de fundo</span>
+                </label>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="sandbox-maxbytes">Tamanho máximo por página (bytes)</label>
+                    <input type="number" id="sandbox-maxbytes" min="1000" max="2000000">
+                  </div>
+                  <div class="field">
+                    <label for="sandbox-timeout">Tempo limite (ms)</label>
+                    <input type="number" id="sandbox-timeout" min="1000" max="30000">
+                  </div>
+                </div>
+                <p class="hint">Sempre desligados: ferramentas, navegador e escrita fora da memória. Hosts privados e loopback são bloqueados.</p>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar permissões</button>
+                  <span class="feedback" id="sandbox-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="set-panel" id="set-remoto">
+            <h3>Acesso remoto</h3>
+            <form id="remote-form">
+              <div class="panel">
+                <label class="check" for="remote-enabled">
+                  <input type="checkbox" id="remote-enabled">
+                  <span>Exigir token em todas as rotas de API</span>
+                </label>
+                <div class="field">
+                  <label for="remote-token">Token</label>
+                  <input type="text" id="remote-token" readonly>
+                </div>
+                <p class="hint">O servidor segue ouvindo só em 127.0.0.1. O token vai no cabeçalho X-OPIN-Token, em Authorization Bearer ou no parâmetro token. Ao ativar, este navegador guarda o token para continuar funcionando.</p>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar acesso remoto</button>
+                  <button type="button" class="btn" id="remote-rotate">Gerar novo token</button>
+                  <span class="feedback" id="remote-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="set-panel" id="set-especialistas">
+            <h3>Especialistas</h3>
+            <form id="expert-form">
+              <div class="panel">
+                <div class="field">
+                  <label for="expert-name">Nome</label>
+                  <input type="text" id="expert-name" maxlength="40" required>
+                </div>
+                <div class="field">
+                  <label for="expert-instructions">Instruções</label>
+                  <textarea id="expert-instructions" rows="3" maxlength="1000"></textarea>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Adicionar especialista</button>
+                  <span class="feedback" id="expert-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+            <p class="hint">Escolha um especialista nos detalhes da conversa para somar as instruções dele à persona. A orquestração combina vários.</p>
+            <ul class="card-list" id="expert-list"></ul>
+          </div>
+
+          <div class="set-panel" id="set-custo">
+            <h3>Fallback e custo</h3>
+            <form id="cost-form">
+              <div class="panel">
+                <p class="field-label">Modelos de reserva</p>
+                <p class="hint">Se o modelo do chat falhar, o bot tenta os reservas nesta ordem.</p>
+                <div id="fallback-rows"></div>
+                <div class="row">
+                  <button type="button" class="btn" id="fallback-add">Adicionar reserva</button>
+                </div>
+              </div>
+              <div class="panel">
+                <div class="field">
+                  <label for="cost-cap">Teto diário em dólares (0 desliga)</label>
+                  <input type="number" id="cost-cap" min="0" step="0.01">
+                </div>
+                <div class="field">
+                  <label for="cost-prices">Preços por milhão de tokens (JSON)</label>
+                  <textarea id="cost-prices" rows="4" spellcheck="false"></textarea>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Salvar custo</button>
+                  <span class="feedback" id="cost-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+            <p class="hint" id="cost-summary"></p>
+            <ul class="plain-list" id="usage-list"></ul>
+          </div>
         </div>
       </div>
     </section>
   </div>
 
   <div class="scrim" id="drawer-scrim" hidden></div>
-  <aside class="drawer" id="threads-drawer" aria-label="Conversas" hidden>
+  <aside class="drawer" id="threads-drawer" aria-label="Conversas" role="dialog" aria-modal="true" hidden>
     <div class="drawer-head">
       <label class="sr-only" for="thread-search">Pesquisar conversas</label>
       <input type="search" id="thread-search" placeholder="Pesquisar">
@@ -333,8 +694,22 @@
       </button>
     </div>
     <ul class="thread-list" id="thread-list"></ul>
-    <p class="drawer-note">As paralelas ficam separadas da principal e compartilham a mesma memória.</p>
+    <p class="drawer-note">As paralelas ficam separadas da principal e compartilham a mesma memória. Cada uma guarda status, objetivo e próximo passo.</p>
   </aside>
+</div>
+<div class="login" id="login-gate" hidden role="dialog" aria-modal="true" aria-labelledby="login-title">
+  <form class="panel login-panel" id="login-form">
+    <h2 id="login-title">Acesso remoto</h2>
+    <p class="hint">Este bot exige token. Informe o token gerado nas configurações para entrar.</p>
+    <div class="field">
+      <label for="login-token">Token</label>
+      <input type="text" id="login-token" autocomplete="off" required>
+    </div>
+    <div class="row">
+      <button type="submit" class="btn primary">Entrar</button>
+      <span class="feedback" id="login-feedback" role="status" aria-live="polite"></span>
+    </div>
+  </form>
 </div>
 <script src="/app.js" defer></script>
 </body>

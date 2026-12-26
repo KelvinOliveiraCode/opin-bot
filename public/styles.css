@@ -856,6 +856,57 @@ html.theme-shift *::after {
   50% { opacity: 1; transform: scale(1.08); }
 }
 
+/* Cards, handoff e listas novas */
+
+.msg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.msg-actions .copy-btn { text-decoration: none; }
+.msg-actions .copy-btn:hover { background: var(--surface-2); }
+a.copy-btn { display: inline-flex; align-items: center; }
+
+.msg .card { margin-top: 8px; background: var(--surface-2); border-radius: 16px; padding: 12px 14px; max-width: 100%; }
+.card-title { font-size: 13px; font-weight: 700; margin-bottom: 6px; color: var(--accent-text); }
+.card-lines { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; line-height: 1.45; }
+.card-link { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--accent-text); text-decoration: none; }
+.card-link:hover { text-decoration: underline; }
+
+.handoff { width: calc(100% - 32px); max-width: 760px; margin: 0 auto 10px; background: var(--surface); border-radius: 20px; padding: 14px 16px; flex: none; }
+.handoff[hidden] { display: none; }
+.handoff .field { margin-bottom: 10px; }
+.handoff .row { margin-top: 4px; }
+
+.thread-state { font-size: 13px; color: var(--muted); white-space: nowrap; padding-right: 2px; }
+
+.activity-list li { padding: 6px 0; }
+
+.research-summary { margin: 8px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 12px; font: 400 13px/1.5 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+.history-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+
+.days { display: flex; flex-wrap: wrap; gap: 10px; }
+.day-check { font-size: 13px; }
+.remember-check { margin: 2px 0 4px; }
+.task-check { align-items: flex-start; gap: 10px; }
+.task-check span { overflow-wrap: anywhere; }
+.task-done { color: var(--muted); text-decoration: line-through; }
+.task-check input { margin-top: 3px; }
+
+.fallback-row { align-items: flex-start; margin-bottom: 8px; }
+.fallback-row .icon-btn { align-self: center; margin-top: 18px; }
+
+.login { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: grid; place-items: center; padding: 20px; }
+.login[hidden] { display: none; }
+.login-panel { width: 100%; max-width: 420px; margin: 0; }
+.login-panel h2 { margin-bottom: 6px; }
+.login-panel .row { margin-top: 12px; }
+
+@media (max-width: 719px) {
+  .rail { justify-content: flex-start; overflow-x: auto; gap: 0; padding: 0 2px; }
+  .rail-btn { flex: none; width: 34px; height: 40px; }
+  .rail-btn svg { width: 18px; height: 18px; }
+  .handoff { width: calc(100% - 20px); }
+  .thread-state { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

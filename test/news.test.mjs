@@ -47,6 +47,17 @@ test("parseRss extrai campos, limpa entidades e calcula id sha1", () => {
   assert.equal(items[0].url, "https://news.google.com/rss/articles/BBB222");
 });
 
+test("parseRss descarta link que não seja http ou https", () => {
+  const items = parseRss(
+    `<rss><channel>
+      <item><title>Ruim</title><link>javascript:alert(1)</link></item>
+      <item><title>Bom</title><link>https://x.com/ok</link></item>
+    </channel></rss>`,
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].url, "https://x.com/ok");
+});
+
 test("dedupeItems remove títulos duplicados normalizados", () => {
   const base = { source: "X", publishedAt: "", summary: "" };
   const items = [

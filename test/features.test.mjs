@@ -1,0 +1,603 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createApp } from "../server.mjs";
+import { deepMerge } from "../lib/config.mjs";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function tempSetup(cfgOverride = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opin-bot-feat-"));
+  const configPath = path.join(dir, "config.json");
+  const config = deepMerge({ server: { host: "127.0.0.1", port: 0 }, news: { enabled: false } }, cfgOverride);
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  return { dir, configPath, dataDir: path.join(dir, "data"), memoryDir: path.join(dir, "mem") };
+}
+
+function fakePiFactory(opts = {}) {
+  const calls = [];
+  const clients = [];
+  return {
+    calls,
+    clients,
+    factory(o) {
+      const client = {
+        opts: o,
+        running: false,
+        async start() {
+          this.running = true;
+        },
+        async prompt(text, { onDelta } = {}) {
+          calls.push({ type: "prompt", text, opts: o });
+          if (typeof opts.failOn === "function" && opts.failOn(o, text)) {
+            throw new Error("modelo indisponível");
+          }
+          let reply = opts.reply || "Resposta mock";
+          if (text.includes("Devolva apenas o JSON")) {
+            reply = opts.memoryReply || JSON.stringify({ main: "Memória teste", temp: "Temp" });
+          }
+          if (typeof reply === "function") reply = reply(text, o);
+          if (typeof onDelta === "function") onDelta(reply.slice(0, 2));
+          return { text: reply, usage: opts.usage || { tokensIn: 100, tokensOut: 50 } };
+        },
+        async stop() {
+          this.running = false;
+        }
+      };
+      clients.push(client);
+      return client;
+    }
+  };
+}
+
+function fakeCollector(items = null) {
+  const calls = [];
+  const fn = async (args) => {
+    calls.push(args);
+    return {
+      items: items || [
+        { id: "n1", title: "Notícia de teste", source: "Fonte", url: "https://example.com/n1", publishedAt: new Date().toISOString(), summary: "Resumo" }
+      ],
+      queries: ["teste"],
+      fetchedAt: new Date().toISOString(),
+      sources: [{ name: "Google News", url: "https://news.google.com/rss/search" }]
+    };
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+async function waitFor(fn, { tries = 160, delay = 25 } = {}) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    last = await fn();
+    if (last) return last;
+    await new Promise((r) => setTimeout(r, delay));
+  }
+  return last;
+}
+
+function postTo(base) {
+  return (p, body, method = "POST", headers = {}) =>
+    fetch(`${base}${p}`, {
+      method,
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body || {})
+    });
+}
+
+test("aprovações: pendente, aprovação com regra permanente, autoaprovação e negativa automática", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    const bad = await post("/api/approvals", { kind: "shell.exec", label: "Rodar comando" });
+    assert.equal(bad.status, 400);
+
+    const first = await (await post("/api/approvals", { kind: "reminder.add", label: "Beber água", payload: { text: "Beber água" } })).json();
+    assert.equal(first.approval.status, "pendente");
+    assert.equal(first.executed, false);
+
+    const decided = await (await post(`/api/approvals/${first.approval.id}`, { decision: "approve", remember: true })).json();
+    assert.equal(decided.status, "aprovada");
+    let s = app.snapshot();
+    assert.ok(s.reminders.some((r) => r.text === "Beber água"));
+    assert.equal(s.rules.length, 1);
+    assert.ok(s.audit.length >= 1);
+    assert.equal(s.audit[0].actor, "usuário");
+
+    const second = await (await post("/api/approvals", { kind: "reminder.add", payload: { text: "Alongar" } })).json();
+    assert.equal(second.executed, true);
+    assert.equal(second.approval.status, "auto_aprovada");
+    assert.ok(app.snapshot().reminders.some((r) => r.text === "Alongar"));
+
+    const ruleRes = await post("/api/rules", { kind: "task.add", pattern: "*", decision: "deny" });
+    assert.equal(ruleRes.status, 201);
+    const third = await (await post("/api/approvals", { kind: "task.add", payload: { text: "Pagar conta" } })).json();
+    assert.equal(third.approval.status, "auto_negada");
+    assert.equal(third.executed, false);
+    assert.equal(app.snapshot().tasks.some((t) => t.text === "Pagar conta"), false);
+
+    const audit = await (await fetch(`${addr.url}/api/audit`)).json();
+    assert.ok(audit.audit.length >= 3);
+    const permissions = await (await fetch(`${addr.url}/api/permissions`)).json();
+    assert.equal(permissions.tools, false);
+    assert.equal(permissions.browser, false);
+    assert.equal(permissions.allowPrivateHosts, false);
+    assert.equal(permissions.sandbox.researchEnabled, true);
+
+    const denyRule = app.snapshot().rules.find((r) => r.kind === "task.add");
+    const del = await post(`/api/rules/${denyRule.id}`, {}, "DELETE");
+    assert.equal(del.status, 200);
+    assert.equal(app.snapshot().rules.length, 1);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("memória: histórico de versões, busca, esquecer e restaurar", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    await post("/api/memory", { main: "Usuário gosta de café.\nMora em Recife.", temp: "Sessão sobre café." });
+    await post("/api/memory", { main: "Usuário gosta de chá.\nMora em Recife.", temp: "Sessão sobre chá." });
+    let s = app.snapshot();
+    assert.equal(s.memoryHistory.length, 1);
+    const firstVersion = s.memoryHistory[0].id;
+
+    const search = await (await fetch(`${addr.url}/api/memory/search?q=cafe`)).json();
+    assert.equal(search.current.length, 0);
+    assert.ok(search.history.some((e) => /café/i.test(e.line)));
+    const search2 = await (await fetch(`${addr.url}/api/memory/search?q=cha`)).json();
+    assert.ok(search2.current.some((e) => /chá/i.test(e.line)));
+
+    const forget = await (await post("/api/memory/forget", { term: "Recife" })).json();
+    assert.equal(forget.removed, 1);
+    assert.equal(/Recife/.test(forget.memory.main), false);
+
+    const restored = await (await post(`/api/memory/restore/${firstVersion}`, {})).json();
+    assert.match(restored.memory.main, /café/);
+    assert.match(restored.memory.main, /Recife/);
+    assert.equal((await post("/api/memory/restore/mem_nao_existe", {})).status, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("tarefas: criar ligada à conversa, concluir e excluir", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    assert.equal((await post("/api/tasks", { text: "  " })).status, 400);
+    const task = await (await post("/api/tasks", { text: "Revisar proposta", conversationId: "main" })).json();
+    assert.equal(task.done, false);
+    assert.equal(task.conversationId, "main");
+    const patched = await (await post(`/api/tasks/${task.id}`, { done: true }, "PATCH")).json();
+    assert.equal(patched.done, true);
+    assert.ok(patched.doneAt);
+    assert.ok(app.snapshot().tasks.some((t) => t.id === task.id && t.done));
+    assert.equal((await post(`/api/tasks/${task.id}`, {}, "DELETE")).status, 200);
+    assert.equal((await post(`/api/tasks/${task.id}`, {}, "DELETE")).status, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("feeds RSS: cadastro, validação, coleta com feeds ativos e curadoria de notícias", async () => {
+  const setup = tempSetup();
+  const collector = fakeCollector();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector, autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    const feed = await (await post("/api/feeds", { name: "Meu feed", url: "https://example.org/rss.xml" })).json();
+    assert.equal(feed.enabled, true);
+    assert.equal((await post("/api/feeds", { name: "Outro", url: "https://example.org/rss.xml" })).status, 409);
+    assert.equal((await post("/api/feeds", { url: "ftp://example.org/rss" })).status, 400);
+    const off = await (await post(`/api/feeds/${feed.id}`, { enabled: false }, "PATCH")).json();
+    assert.equal(off.enabled, false);
+
+    assert.equal((await post("/api/news/refresh", {})).status, 200);
+    await waitFor(async () => (app.snapshot().news.updatedAt ? true : false));
+    const feedsArg = collector.calls[0].feeds;
+    assert.ok(Array.isArray(feedsArg));
+    assert.ok(feedsArg.some((f) => f.name === "G1"));
+    assert.equal(feedsArg.some((f) => f.name === "Meu feed"), false);
+
+    const item = app.snapshot().news.items[0];
+    const saved = await (await post(`/api/news/item/${item.id}`, { action: "save" })).json();
+    assert.equal(saved.saved, true);
+    const hidden = await (await post(`/api/news/item/${item.id}`, { action: "hide" })).json();
+    assert.equal(hidden.hidden, true);
+    assert.equal(app.snapshot().news.items.length, 0);
+    assert.equal((await post(`/api/news/item/${item.id}`, { action: "outra" })).status, 400);
+
+    assert.equal((await post(`/api/feeds/${feed.id}`, {}, "DELETE")).status, 200);
+    assert.equal((await post(`/api/feeds/${feed.id}`, {}, "DELETE")).status, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("pesquisa de fundo: consulta, lê página, entrega card e artefato e propõe fontes", async () => {
+  const setup = tempSetup();
+  const collector = fakeCollector();
+  const fetchCalls = [];
+  const researchFetch = async (url) => {
+    fetchCalls.push(String(url));
+    return new Response(
+      "<html><head><style>.x{}</style><script>bad()</script></head><body><p>Conteúdo útil sobre &amp; robótica.</p></body></html>",
+      { status: 200, headers: { "content-type": "text/html" } }
+    );
+  };
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector, researchFetch, autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    assert.equal((await post("/api/research", {})).status, 400);
+    const res = await post("/api/research", { query: "robótica no Brasil" });
+    assert.equal(res.status, 202);
+    const body = await res.json();
+    assert.ok(body.research.id);
+
+    const done = await waitFor(() => {
+      const s = app.snapshot();
+      const j = s.research.find((x) => x.id === body.research.id);
+      return j && j.status === "concluida" ? { s, j } : null;
+    });
+    assert.ok(done, "pesquisa deveria concluir");
+    assert.equal(collector.calls[0].prompt, "robótica no Brasil");
+    assert.match(done.j.summary, /Pesquisa: robótica no Brasil/);
+    assert.equal(done.j.items.length, 1);
+    assert.ok(done.j.pages[0].ok);
+    assert.match(done.j.pages[0].excerpt, /Conteúdo útil sobre & robótica/);
+    assert.equal(fetchCalls.length, 1);
+
+    const main = done.s.conversations.find((c) => c.id === "main");
+    const cardMsg = main.messages.find((m) => m.card);
+    assert.ok(cardMsg);
+    assert.ok(cardMsg.artifactId);
+    const artRes = await fetch(`${addr.url}/api/artifacts/${cardMsg.artifactId}`);
+    assert.equal(artRes.status, 200);
+    assert.match(artRes.headers.get("content-type"), /text\/markdown/);
+    assert.match(await artRes.text(), /robótica no Brasil/);
+
+    assert.ok(done.s.sites.some((site) => site.url === "https://news.google.com/rss/search" && site.purpose === "Pesquisa"));
+    assert.ok(done.s.activity.some((a) => a.kind === "research"));
+
+    await post("/api/config", { sandbox: { researchEnabled: false } });
+    assert.equal((await post("/api/research", { query: "qualquer" })).status, 403);
+    await post("/api/config", { sandbox: { researchEnabled: true } });
+
+    const del = await post(`/api/research/${body.research.id}`, {}, "DELETE");
+    assert.equal(del.status, 200);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("brief proativo respeita horário de silêncio, orçamento de interrupções e entrega card no chat", async () => {
+  const setup = tempSetup({
+    briefing: { enabled: true, at: "09:00" },
+    proactivity: { level: "normal", quietHours: ["00:00", "00:01"], dailyCap: 2 }
+  });
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    const quietNow = new Date();
+    quietNow.setHours(0, 0, 0, 0);
+    const quiet = await app.runBrief({ reason: "agenda", now: quietNow });
+    assert.equal(quiet.delivered, false);
+    assert.equal(quiet.skipped, "quiet");
+
+    const okNow = new Date();
+    okNow.setHours(12, 0, 0, 0);
+    assert.equal((await app.runBrief({ reason: "agenda", now: okNow })).delivered, true);
+    assert.equal((await app.runBrief({ reason: "agenda", now: okNow })).delivered, true);
+    const over = await app.runBrief({ reason: "agenda", now: okNow });
+    assert.equal(over.delivered, false);
+    assert.equal(over.skipped, "budget");
+    assert.equal(app.snapshot().interruptionsToday, 2);
+
+    const manual = await (await post("/api/briefing/run", {})).json();
+    assert.equal(manual.delivered, true);
+    const main = app.snapshot().conversations.find((c) => c.id === "main");
+    const card = main.messages.find((m) => m.card && /Resumo do dia/.test(m.text));
+    assert.ok(card);
+    assert.ok(card.card.lines.length >= 1);
+    assert.ok(app.snapshot().activity.some((a) => a.kind === "brief"));
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("rotinas: agendador executa no horário com modelo de fundo, uma vez por dia, e sob demanda", async () => {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const setup = tempSetup();
+  const pi = fakePiFactory({ reply: "Resumo da rotina" });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const created = await (await post("/api/routines", {
+      title: "Revisar tarefas",
+      instruction: "Liste as tarefas abertas",
+      at: `${hh}:${mm}`,
+      days: [now.getDay()]
+    })).json();
+    assert.ok(created.id);
+
+    await app.tickScheduler(now);
+    await app.waitForRoutine();
+    let s = app.snapshot();
+    assert.ok(s.routines.find((r) => r.id === created.id).lastRunDate);
+    const bg = pi.clients.find((c) => c.opts.ephemeral === true);
+    assert.ok(bg);
+    assert.equal(bg.opts.provider, "antseed");
+    assert.ok(pi.calls.some((c) => c.text.includes("Revisar tarefas") && c.text.includes("Liste as tarefas abertas")));
+    assert.ok(s.conversations.find((c) => c.id === "main").messages.some((m) => m.text === "Resumo da rotina"));
+
+    await app.tickScheduler(now);
+    await app.waitForRoutine();
+    assert.equal(pi.calls.filter((c) => c.text.includes("Revisar tarefas")).length, 1);
+
+    assert.equal((await post(`/api/routines/${created.id}/run`, {})).status, 202);
+    await app.waitForRoutine();
+    assert.equal(pi.calls.filter((c) => c.text.includes("Revisar tarefas")).length, 2);
+
+    const off = await (await post(`/api/routines/${created.id}`, { enabled: false }, "PATCH")).json();
+    assert.equal(off.enabled, false);
+    assert.equal((await post(`/api/routines/${created.id}`, {}, "DELETE")).status, 200);
+    assert.equal((await post(`/api/routines/${created.id}`, {}, "DELETE")).status, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("especialistas: instruções entram no system prompt e a orquestração junta respostas com card e artefato", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const pi = fakePiFactory({
+    reply: (text) => {
+      if (text.includes("Junte o que for útil")) return "Síntese final";
+      if (text.includes("Responda como")) return "Parecer do especialista";
+      return "Resposta normal";
+    }
+  });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    assert.equal(app.snapshot().experts.length, 3);
+    const expert = await (await post("/api/experts", { name: "Advogado", instructions: "Cite a lei" })).json();
+    assert.ok(expert.id);
+    const patchedExpert = await (await post(`/api/experts/${expert.id}`, { instructions: "Cite a lei e o artigo" }, "PATCH")).json();
+    assert.equal(patchedExpert.instructions, "Cite a lei e o artigo");
+
+    const conv = await (await post("/api/conversations", {})).json();
+    const updated = await (await post(`/api/conversations/${conv.id}`, {
+      status: "aguardando você",
+      goal: "Fechar contrato",
+      nextStep: "Revisar cláusula",
+      expertId: expert.id
+    }, "PATCH")).json();
+    assert.equal(updated.status, "aguardando você");
+    assert.equal(updated.goal, "Fechar contrato");
+    assert.equal(updated.nextStep, "Revisar cláusula");
+    assert.equal(updated.expertId, expert.id);
+
+    await post("/api/chat", { message: "Oi", conversationId: conv.id });
+    await waitFor(async () => {
+      const s = app.snapshot();
+      const c = s.conversations.find((x) => x.id === conv.id);
+      return c && c.messages.some((m) => m.role === "assistant") ? true : false;
+    });
+    await app.waitForIdle();
+    const chatClient = pi.clients.find((c) => c.opts.sessionId === `opin-bot-${conv.id}`);
+    assert.ok(chatClient, "cliente da conversa paralela deveria existir");
+    const args = chatClient.opts.extraArgs;
+    const sys = args[args.indexOf("--system-prompt") + 1];
+    assert.match(sys, /Cite a lei e o artigo/);
+    assert.match(sys, /Especialista ativo: Advogado/);
+
+    const orchRes = await post("/api/orchestrate", { message: "Como fechar contrato?", conversationId: conv.id, expertIds: [expert.id] });
+    assert.equal(orchRes.status, 200);
+    const done = await waitFor(async () => {
+      const s = app.snapshot();
+      const c = s.conversations.find((x) => x.id === conv.id);
+      return c && c.messages.some((m) => m.card && m.artifactId) ? s : null;
+    });
+    assert.ok(done, "orquestração deveria entregar card com artefato");
+    const cardMsg = done.conversations.find((x) => x.id === conv.id).messages.find((m) => m.card && m.artifactId);
+    assert.equal(cardMsg.text, "Síntese final");
+    assert.match(cardMsg.card.title, /Orquestração de especialistas/);
+    assert.ok(pi.clients.some((c) => c.opts.ephemeral === true && /Você está atuando como especialista Advogado/.test(c.opts.extraArgs.join(" "))));
+    assert.equal(done.artifacts.some((a) => a.id === cardMsg.artifactId), true);
+
+    const del = await post(`/api/experts/${expert.id}`, {}, "DELETE");
+    assert.equal(del.status, 200);
+    assert.equal(app.snapshot().conversations.find((x) => x.id === conv.id).expertId, "");
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("fallback de modelo registra uso, custo e adia a memória quando o teto diário estoura", async () => {
+  let failChat = true;
+  const setup = tempSetup({
+    model: {
+      chat: { provider: "kilo1", model: "nvidia/nemotron-3.5-super-vl:free" },
+      fallbacks: [{ provider: "antseed", model: "deepseek-v4.1-flash" }],
+      prices: {
+        "kilo1/nvidia/nemotron-3.5-super-vl:free": { inputPer1M: 1, outputPer1M: 2 },
+        "antseed/deepseek-v4.1-flash": { inputPer1M: 1, outputPer1M: 2 }
+      },
+      dailyCapUsd: 0
+    },
+    memory: { autoUpdate: true }
+  });
+  const pi = fakePiFactory({
+    failOn: (o) => o.provider === "kilo1" && failChat,
+    reply: "Resposta pelo reserva",
+    memoryReply: JSON.stringify({ main: "Memória teste", temp: "Temp" })
+  });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+
+    await post("/api/chat", { message: "Oi" });
+    await waitFor(async () => {
+      const main = app.snapshot().conversations.find((c) => c.id === "main");
+      return main.messages.some((m) => m.role === "assistant") ? true : false;
+    });
+    await app.waitForIdle();
+
+    const s = app.snapshot();
+    assert.ok(s.usage.some((u) => u.role === "chat" && u.ok === false && u.provider === "kilo1"));
+    const okEntry = s.usage.find((u) => u.role === "chat" && u.ok === true);
+    assert.ok(okEntry);
+    assert.equal(okEntry.provider, "antseed");
+    assert.equal(okEntry.tokensIn, 100);
+    assert.equal(okEntry.tokensOut, 50);
+    assert.equal(okEntry.costUsd, 0.0002);
+    assert.ok(s.activity.some((a) => a.kind === "model_fallback"));
+    assert.equal(s.conversations.find((c) => c.id === "main").messages.find((m) => m.role === "assistant").text, "Resposta pelo reserva");
+    assert.equal(s.memory.main.includes("Memória teste"), true);
+
+    const usageRes = await (await fetch(`${addr.url}/api/usage`)).json();
+    assert.equal(usageRes.capUsd, 0);
+    assert.equal(usageRes.remainingUsd, null);
+    assert.ok(usageRes.today.costUsd >= 0.0002);
+
+    await post("/api/config", { model: { dailyCapUsd: 0.0001 } });
+    failChat = false;
+    await post("/api/chat", { message: "Segunda" });
+    await waitFor(async () => {
+      const main = app.snapshot().conversations.find((c) => c.id === "main");
+      return main.messages.filter((m) => m.role === "assistant").length >= 2 ? true : false;
+    });
+    await app.waitForIdle();
+    const s2 = app.snapshot();
+    assert.ok(s2.activity.some((a) => a.kind === "budget" && /memória/.test(a.text)));
+    assert.equal(pi.calls.filter((c) => c.text.includes("Devolva apenas o JSON")).length, 1);
+    const usage2 = await (await fetch(`${addr.url}/api/usage`)).json();
+    assert.equal(usage2.remainingUsd, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("persona configurável muda o system prompt e o nome do bot", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const pi = fakePiFactory({ reply: "Oi" });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const cfg = await (await post("/api/config", { persona: { name: "Zé", tone: "calmo e objetivo", guidelines: "Fale pouco." } })).json();
+    assert.equal(cfg.config.persona.name, "Zé");
+    assert.equal(app.snapshot().bot.name, "Zé");
+
+    await post("/api/chat", { message: "Oi" });
+    await waitFor(async () => {
+      const main = app.snapshot().conversations.find((c) => c.id === "main");
+      return main.messages.some((m) => m.role === "assistant") ? true : false;
+    });
+    await app.waitForIdle();
+    const args = pi.clients[0].opts.extraArgs;
+    const sys = args[args.indexOf("--system-prompt") + 1];
+    assert.match(sys, /Você é o Zé/);
+    assert.match(sys, /calmo e objetivo/);
+    assert.match(sys, /Fale pouco\./);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("acesso remoto: token obrigatório em /api, rotação invalida o antigo e desligar libera", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    assert.equal((await fetch(`${addr.url}/api/state`)).status, 200);
+
+    const on = await (await post("/api/config", { remote: { enabled: true } })).json();
+    const token = on.config.remote.token;
+    assert.ok(token.length >= 16);
+
+    const noTok = await fetch(`${addr.url}/api/state`);
+    assert.equal(noTok.status, 401);
+    const noTokBody = await noTok.json();
+    assert.equal(noTokBody.remote, true);
+    assert.equal((await fetch(`${addr.url}/api/state`, { headers: { "x-opin-token": token } })).status, 200);
+    assert.equal((await fetch(`${addr.url}/api/state?token=${token}`)).status, 200);
+    assert.equal((await fetch(`${addr.url}/api/state`, { headers: { authorization: `Bearer ${token}` } })).status, 200);
+    assert.equal((await fetch(`${addr.url}/api/state`, { headers: { "x-opin-token": "token-errado" } })).status, 401);
+
+    const rotated = await (await post("/api/remote/rotate", {}, "POST", { "x-opin-token": token })).json();
+    assert.notEqual(rotated.token, token);
+    assert.equal((await fetch(`${addr.url}/api/state`, { headers: { "x-opin-token": token } })).status, 401);
+    assert.equal((await fetch(`${addr.url}/api/state`, { headers: { "x-opin-token": rotated.token } })).status, 200);
+
+    const offRes = await post("/api/config", { remote: { enabled: false } }, "POST", { "x-opin-token": rotated.token });
+    assert.equal(offRes.status, 200);
+    assert.equal((await fetch(`${addr.url}/api/state`)).status, 200);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("artefatos: criar, ler como markdown, listar no snapshot e excluir", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    assert.equal((await post("/api/artifacts", { title: "Vazia", content: "   " })).status, 400);
+    const created = await (await post("/api/artifacts", { title: "Nota de teste", kind: "nota", content: "# Título\nlinha" })).json();
+    assert.ok(created.id);
+    assert.equal(app.snapshot().artifacts.some((a) => a.id === created.id), true);
+
+    const res = await fetch(`${addr.url}/api/artifacts/${created.id}`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /text\/markdown/);
+    assert.equal(await res.text(), "# Título\nlinha");
+    assert.equal((await fetch(`${addr.url}/api/artifacts/art_nao_existe`)).status, 404);
+
+    assert.equal((await post(`/api/artifacts/${created.id}`, {}, "DELETE")).status, 200);
+    assert.equal(app.snapshot().artifacts.length, 0);
+    assert.equal((await post(`/api/artifacts/${created.id}`, {}, "DELETE")).status, 404);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});

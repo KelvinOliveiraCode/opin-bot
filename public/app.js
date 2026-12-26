@@ -15,6 +15,9 @@ var themeSignature = "";
 var renderedThemeSig = "";
 var chatRenderState = { convId: null, keys: [] };
 var themeShiftTimer = null;
+var remoteToken = "";
+var eventSource = null;
+var costFormDirty = false;
 
 var lightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
@@ -57,17 +60,29 @@ function setVal(id, value) {
 }
 
 function api(path, options) {
-  return fetch(path, options).then(function (res) {
+  var opts = options ? Object.assign({}, options) : {};
+  var headers = Object.assign({}, opts.headers || {});
+  if (remoteToken) headers["X-OPIN-Token"] = remoteToken;
+  opts.headers = headers;
+  return fetch(path, opts).then(function (res) {
     var ct = res.headers.get("content-type") || "";
     var isJson = ct.indexOf("application/json") !== -1;
     if (!res.ok) {
       return (isJson ? res.json().catch(function () { return null; }) : Promise.resolve(null)).then(function (data) {
         var message = data && data.error ? data.error : "HTTP " + res.status;
-        throw new Error(message);
+        var err = new Error(message);
+        err.status = res.status;
+        err.remote = !!(data && data.remote);
+        throw err;
       });
     }
     return isJson ? res.json() : null;
   });
+}
+
+function artifactHref(id) {
+  var base = "/api/artifacts/" + encodeURIComponent(id);
+  return remoteToken ? base + "?token=" + encodeURIComponent(remoteToken) : base;
 }
 
 function postJSON(path, body, method) {
@@ -238,19 +253,20 @@ function switchView(name) {
 }
 
 function switchSettingsTab(name) {
+  if (activeSettings === "custo" && name !== "custo") costFormDirty = false;
   activeSettings = name;
   var tabs = document.querySelectorAll(".set-tab");
   for (var i = 0; i < tabs.length; i++) {
     var on = tabs[i].getAttribute("data-set") === name;
     tabs[i].classList.toggle("active", on);
-    if (on) tabs[i].setAttribute("aria-current", "true");
-    else tabs[i].removeAttribute("aria-current");
+    tabs[i].setAttribute("aria-selected", on ? "true" : "false");
   }
   var panels = document.querySelectorAll(".set-panel");
   for (var j = 0; j < panels.length; j++) {
     panels[j].classList.toggle("active", panels[j].id === "set-" + name);
   }
   if (name === "modelos") loadModels(false);
+  if (name === "custo") renderCostForm();
 }
 
 // ---------- estado ----------
@@ -314,7 +330,34 @@ function applyState(next) {
 }
 
 function refreshState() {
-  return api("/api/state").then(applyState).catch(function () {});
+  return api("/api/state").then(function (next) {
+    hideLogin();
+    applyState(next);
+    return "ok";
+  }).catch(function (err) {
+    if (err && err.status === 429) {
+      showLogin();
+      return "locked";
+    }
+    if (err && err.status === 401) {
+      showLogin();
+      return "auth";
+    }
+    return "retry";
+  });
+}
+
+function showLogin() {
+  var gate = byId("login-gate");
+  if (!gate) return;
+  gate.hidden = false;
+  var input = byId("login-token");
+  if (input && !input.value) input.focus();
+}
+
+function hideLogin() {
+  var gate = byId("login-gate");
+  if (gate) gate.hidden = true;
 }
 
 // ---------- status ----------
@@ -322,6 +365,7 @@ function refreshState() {
 function renderStatus() {
   var statusEl = byId("bot-status");
   var chip = byId("model-chip");
+  if (state && state.bot && state.bot.name) document.title = state.bot.name;
   if (!state || !state.bot) {
     statusEl.textContent = "ocioso";
     statusEl.classList.remove("busy");
@@ -393,11 +437,37 @@ function renderChat() {
     }
     var row = el("div", "msg assistant" + (fresh ? " enter" : ""));
     row.appendChild(el("div", "bubble assistant", m.text));
-    var copy = el("button", "copy-btn", "Copiar");
-    copy.type = "button";
-    copy.setAttribute("aria-label", "Copiar resposta");
-    copy.addEventListener("click", function () { copyText(m.text, copy); });
-    row.appendChild(copy);
+    if (m.card) row.appendChild(renderCard(m.card, m));
+    var actions = el("div", "msg-actions");
+    actions.appendChild(messageActionButton("Copiar", function () { copyText(m.text, this); }));
+    if (m.artifactId) {
+      var link = el("a", "copy-btn", "Abrir artefato");
+      link.href = artifactHref(m.artifactId);
+      link.target = "_blank";
+      link.rel = "noopener";
+      actions.appendChild(link);
+    } else {
+      actions.appendChild(messageActionButton("Salvar artefato", function () {
+        saveMessageArtifact(m, this);
+      }));
+    }
+    actions.appendChild(messageActionButton("Virar meta", function () {
+      var title = (m.text || "").split(/\r?\n/)[0].slice(0, 80) || "Nova meta";
+      postJSON("/api/goals", { title: title, detail: (m.text || "").slice(0, 600), conversationId: activeConversationId })
+        .then(function () { return refreshState(); })
+        .catch(function () {});
+    }));
+    actions.appendChild(messageActionButton("Virar ideia", function () {
+      postJSON("/api/ideas", { text: (m.text || "").slice(0, 400), conversationId: activeConversationId })
+        .then(function () { return refreshState(); })
+        .catch(function () {});
+    }));
+    actions.appendChild(messageActionButton("Virar tarefa", function () {
+      postJSON("/api/tasks", { text: (m.text || "").slice(0, 400), conversationId: activeConversationId })
+        .then(function () { return refreshState(); })
+        .catch(function () {});
+    }));
+    row.appendChild(actions);
     log.appendChild(row);
   });
 
@@ -413,6 +483,54 @@ function renderChat() {
 
   chatRenderState = { convId: activeConversationId, keys: keys };
   if (nearBottom) scrollChatToBottom();
+}
+
+function messageActionButton(label, fn) {
+  var b = el("button", "copy-btn", label);
+  b.type = "button";
+  b.addEventListener("click", function () {
+    var fb = b.parentNode && b.parentNode.querySelector(".action-fb");
+    if (!fb && b.parentNode) {
+      fb = el("span", "copy-btn action-fb");
+      b.parentNode.appendChild(fb);
+    }
+    var ret = fn.call(b);
+    if (ret && typeof ret.then === "function") {
+      ret.then(function () { setFeedback(fb, "Feito"); })
+        .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falhou", true); });
+    }
+  });
+  return b;
+}
+
+function renderCard(card, m) {
+  var box = el("div", "card");
+  if (card.title) box.appendChild(el("p", "card-title", card.title));
+  var list = el("ul", "card-lines");
+  (card.lines || []).forEach(function (line) { list.appendChild(el("li", null, line)); });
+  box.appendChild(list);
+  if (m && m.artifactId) {
+    var a = el("a", "card-link", "Abrir artefato");
+    a.href = artifactHref(m.artifactId);
+    a.target = "_blank";
+    a.rel = "noopener";
+    box.appendChild(a);
+  }
+  return box;
+}
+
+function saveMessageArtifact(m, btn) {
+  var title = (m.card && m.card.title) || (m.text || "").split(/\r?\n/)[0].slice(0, 80) || "Resposta";
+  var content = (m.text || "") + (m.card && m.card.lines ? "\n\n" + m.card.lines.join("\n") : "");
+  return postJSON("/api/artifacts", {
+    title: title,
+    kind: m.card ? "relatorio" : "nota",
+    content: content,
+    conversationId: activeConversationId
+  }).then(function () {
+    btn.textContent = "Artefato salvo";
+    return refreshState();
+  });
 }
 
 function copyText(text, btn) {
@@ -522,6 +640,7 @@ function openConversation(id) {
   closeDrawer();
   renderChat();
   renderThreads();
+  renderHandoff();
   var input = byId("chat-input");
   if (activeView === "conversa" && input) input.focus();
 }
@@ -575,9 +694,12 @@ function renderThreads() {
     var li = el("li", "thread-item");
     var open = el("button", "thread-open" + (activeConversationId === conv.id ? " active" : ""), title);
     open.type = "button";
-    open.title = title;
+    open.title = title + (conv.status ? " (" + conv.status + ")" : "");
     open.addEventListener("click", function () { openConversation(conv.id); });
     li.appendChild(open);
+    if (conv.status && conv.status !== "ociosa") {
+      li.appendChild(el("span", "thread-state", conv.status));
+    }
 
     var del = el("button", "icon-btn thread-del");
     del.type = "button";
@@ -637,6 +759,12 @@ function deleteConversation(id, title) {
 
 // ---------- notícias, memória, metas, ideias ----------
 
+function curateNews(id, action) {
+  postJSON("/api/news/item/" + encodeURIComponent(id), { action: action })
+    .then(function () { return refreshState(); })
+    .catch(function () {});
+}
+
 function renderNews() {
   var list = byId("news-list");
   var updated = byId("news-updated");
@@ -646,14 +774,26 @@ function renderNews() {
   updated.textContent = news.updatedAt
     ? "Atualizado em " + formatDate(news.updatedAt)
     : "Ainda não buscado. Use o botão acima para buscar.";
+  var savedHint = byId("news-saved-hint");
+  if (savedHint) {
+    var savedCount = (news.saved || []).length;
+    savedHint.textContent = savedCount
+      ? (savedCount === 1 ? "1 notícia salva." : savedCount + " notícias salvas.")
+      : "";
+  }
   if (!items.length) {
     list.appendChild(el("li", "empty", "Nenhuma notícia ainda."));
+    renderFeeds();
     return;
   }
+  var savedIds = {};
+  (news.saved || []).forEach(function (savedItem) {
+    if (savedItem && savedItem.id) savedIds[savedItem.id] = true;
+  });
   items.forEach(function (item) {
     var li = el("li", "news-item");
     var a = el("a", null, item.title || "(sem título)");
-    a.href = item.url || "#";
+    a.href = /^https?:\/\//i.test(item.url || "") ? item.url : "#";
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     li.appendChild(a);
@@ -662,6 +802,61 @@ function renderNews() {
     if (item.publishedAt) metaParts.push(formatDate(item.publishedAt));
     if (metaParts.length) li.appendChild(el("p", "news-meta", metaParts.join(" · ")));
     if (item.summary) li.appendChild(el("p", "news-summary", item.summary));
+    if (item.id) {
+      var actions = el("div", "goal-actions");
+      if (savedIds[item.id]) {
+        actions.appendChild(el("span", "news-meta", "Salva"));
+      } else {
+        var save = el("button", "btn mini", "Salvar");
+        save.type = "button";
+        save.addEventListener("click", function () { curateNews(item.id, "save"); });
+        actions.appendChild(save);
+      }
+      var hide = el("button", "btn mini", "Dispensar");
+      hide.type = "button";
+      hide.addEventListener("click", function () { curateNews(item.id, "hide"); });
+      actions.appendChild(hide);
+      li.appendChild(actions);
+    }
+    list.appendChild(li);
+  });
+  renderFeeds();
+}
+
+function renderFeeds() {
+  var list = byId("feed-list");
+  if (!list) return;
+  list.textContent = "";
+  var feeds = (state && state.feeds) || [];
+  if (!feeds.length) {
+    list.appendChild(el("li", "empty", "Nenhum feed cadastrado."));
+    return;
+  }
+  feeds.forEach(function (feed) {
+    var li = el("li", "site-item");
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", "site-name", feed.name || feed.url));
+    head.appendChild(el("span", "goal-pct", feed.enabled === false ? "desligado" : "ativo"));
+    li.appendChild(head);
+    li.appendChild(el("p", "goal-detail", feed.url));
+    var actions = el("div", "goal-actions");
+    var toggle = el("button", "btn mini", feed.enabled === false ? "Ativar" : "Desligar");
+    toggle.type = "button";
+    toggle.addEventListener("click", function () {
+      postJSON("/api/feeds/" + encodeURIComponent(feed.id), { enabled: feed.enabled === false }, "PATCH")
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("feed-feedback"), "Falha ao atualizar o feed", true); });
+    });
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/feeds/" + encodeURIComponent(feed.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("feed-feedback"), "Falha ao excluir o feed", true); });
+    });
+    actions.appendChild(toggle);
+    actions.appendChild(del);
+    li.appendChild(actions);
     list.appendChild(li);
   });
 }
@@ -707,6 +902,11 @@ function renderMemory() {
     rawEl.textContent = "memory.md\n" + (state.memory.main || "(vazio)") + "\n\nmemorytemp.md\n" + (state.memory.temp || "(vazio)");
   }
 
+  var openMain = byId("memory-open-main");
+  if (openMain) openMain.href = "/api/memory/raw/main" + (remoteToken ? "?token=" + encodeURIComponent(remoteToken) : "");
+  var openTemp = byId("memory-open-temp");
+  if (openTemp) openTemp.href = "/api/memory/raw/temp" + (remoteToken ? "?token=" + encodeURIComponent(remoteToken) : "");
+
   var entries = (state.activity || []).filter(function (a) {
     return a.kind === "memory" || a.kind === "memory_error";
   }).slice(-6).reverse();
@@ -717,6 +917,30 @@ function renderMemory() {
   entries.forEach(function (a) {
     list.appendChild(el("li", null, formatDate(a.ts) + " · " + a.text));
   });
+
+  var history = (state.memoryHistory || []).slice().reverse();
+  var hSection = byId("memory-history-section");
+  var hList = byId("memory-history-list");
+  if (hSection && hList) {
+    hList.textContent = "";
+    hSection.hidden = history.length === 0;
+    history.forEach(function (item) {
+      var li = el("li", "history-item");
+      li.appendChild(el("span", null, formatDate(item.ts) + " · " + (item.reason || "versão")));
+      var restore = el("button", "btn mini", "Restaurar");
+      restore.type = "button";
+      restore.addEventListener("click", function () {
+        postJSON("/api/memory/restore/" + encodeURIComponent(item.id), {})
+          .then(function () {
+            setFeedback(byId("memory-feedback"), "Versão restaurada");
+            return refreshState();
+          })
+          .catch(function () { setFeedback(byId("memory-feedback"), "Falha ao restaurar", true); });
+      });
+      li.appendChild(restore);
+      hList.appendChild(li);
+    });
+  }
 }
 
 function updateGoal(id, body) {
@@ -898,7 +1122,101 @@ function renderConfig() {
     auto.checked = !(cfg.memory && cfg.memory.autoUpdate === false);
   }
 
+  var persona = cfg.persona || {};
+  setVal("persona-name", persona.name || "");
+  setVal("persona-language", persona.language || "");
+  setVal("persona-tone", persona.tone || "");
+  setVal("persona-guidelines", persona.guidelines || "");
+
+  var briefing = cfg.briefing || {};
+  var briefingOn = byId("briefing-enabled");
+  if (briefingOn && document.activeElement !== briefingOn) briefingOn.checked = !!briefing.enabled;
+  setVal("briefing-at", briefing.at || "08:00");
+  var pro = cfg.proactivity || {};
+  var level = byId("proactivity-level");
+  if (level && document.activeElement !== level) level.value = pro.level || "normal";
+  var quiet = pro.quietHours || ["23:00", "07:00"];
+  setVal("quiet-start", quiet[0] || "23:00");
+  setVal("quiet-end", quiet[1] || "07:00");
+  setVal("proactivity-cap", pro.dailyCap == null ? 5 : pro.dailyCap);
+
+  var sandbox = cfg.sandbox || {};
+  var research = byId("sandbox-research");
+  if (research && document.activeElement !== research) research.checked = sandbox.researchEnabled !== false;
+  setVal("sandbox-maxbytes", sandbox.maxFetchBytes || 200000);
+  setVal("sandbox-timeout", sandbox.timeoutMs || 8000);
+
+  var remote = cfg.remote || {};
+  var remoteOn = byId("remote-enabled");
+  if (remoteOn && document.activeElement !== remoteOn) remoteOn.checked = !!remote.enabled;
+  setVal("remote-token", remote.token || "");
+
+  renderCostForm();
+
   renderModelSelects();
+}
+
+function renderCostForm() {
+  if (!state || costFormDirty) return;
+  var cfg = state.config || {};
+  var model = cfg.model || {};
+  setVal("cost-cap", model.dailyCapUsd == null ? 0 : model.dailyCapUsd);
+  setVal("cost-prices", JSON.stringify(model.prices || {}, null, 2));
+  var rows = byId("fallback-rows");
+  if (rows && !rows.contains(document.activeElement)) {
+    rows.textContent = "";
+    (model.fallbacks || []).forEach(function (item) { addFallbackRow(item.provider, item.model); });
+  }
+  var usage = state.usageToday || { calls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
+  var cap = Number(model.dailyCapUsd) || 0;
+  var summary = byId("cost-summary");
+  if (summary) {
+    var capText = cap > 0 ? "US$ " + Number(usage.costUsd || 0).toFixed(4) + " de US$ " + cap.toFixed(2) : "US$ " + Number(usage.costUsd || 0).toFixed(4) + " (sem teto)";
+    summary.textContent = "Hoje: " + (usage.calls || 0) + " chamada(s), " + (usage.tokensIn || 0) + " tokens de entrada, " + (usage.tokensOut || 0) + " de saída, " + capText + ".";
+  }
+  var list = byId("usage-list");
+  if (list) {
+    list.textContent = "";
+    var recent = (state.usage || []).slice(-10).reverse();
+    if (!recent.length) list.appendChild(el("li", null, "Nenhuma chamada registrada ainda."));
+    recent.forEach(function (u) {
+      list.appendChild(el("li", null, formatDate(u.ts) + " · " + (u.role || "chat") + " · " + (u.provider ? u.provider + "/" : "") + (u.model || "") + " · " + (u.ok ? "ok" : "falhou") + " · US$ " + Number(u.costUsd || 0).toFixed(4) + (u.note ? " · " + u.note : "")));
+    });
+  }
+}
+
+function addFallbackRow(provider, model) {
+  var rows = byId("fallback-rows");
+  if (!rows) return;
+  if (rows.children.length >= 5) return;
+  var row = el("div", "field-row fallback-row");
+  var pField = el("div", "field");
+  pField.appendChild(el("label", null, "Provider"));
+  var pInput = el("input");
+  pInput.type = "text";
+  pInput.className = "fb-provider";
+  pInput.placeholder = "antseed";
+  pInput.value = provider || "";
+  pField.appendChild(pInput);
+  row.appendChild(pField);
+  var mField = el("div", "field");
+  mField.appendChild(el("label", null, "Modelo"));
+  var mInput = el("input");
+  mInput.type = "text";
+  mInput.className = "fb-model";
+  mInput.placeholder = "deepseek-v4.1-flash";
+  mInput.value = model || "";
+  mField.appendChild(mInput);
+  row.appendChild(mField);
+  var remove = el("button", "icon-btn", "×");
+  remove.type = "button";
+  remove.setAttribute("aria-label", "Remover reserva");
+  remove.addEventListener("click", function () {
+    costFormDirty = true;
+    rows.removeChild(row);
+  });
+  row.appendChild(remove);
+  rows.appendChild(row);
 }
 
 // ---------- modelos ----------
@@ -1035,18 +1353,384 @@ function loadModels(force) {
     });
 }
 
+// ---------- aprovações ----------
+
+function approvalKindLabel(kind) {
+  if (kind === "site.add") return "Site";
+  if (kind === "reminder.add") return "Lembrete";
+  if (kind === "task.add") return "Tarefa";
+  return String(kind || "");
+}
+
+function approvalDetail(approval) {
+  var p = approval.payload || {};
+  if (approval.kind === "site.add") return p.url || "";
+  return p.text || "";
+}
+
+function decideApproval(id, decision) {
+  var fb = byId("approval-feedback");
+  var rememberBox = byId("approval-remember");
+  postJSON("/api/approvals/" + encodeURIComponent(id), {
+    decision: decision,
+    remember: !!(rememberBox && rememberBox.checked)
+  })
+    .then(function () {
+      setFeedback(fb, decision === "approve" ? "Ação aprovada" : "Ação negada");
+      return refreshState();
+    })
+    .catch(function (err) {
+      setFeedback(fb, err && err.message ? err.message : "Falha ao decidir", true);
+    });
+}
+
+function approvalStatusLabel(status) {
+  if (status === "aprovada") return "aprovada";
+  if (status === "negada") return "negada";
+  if (status === "auto_aprovada") return "auto aprovada";
+  if (status === "auto_negada") return "auto negada";
+  if (status === "pendente") return "pendente";
+  return status || "";
+}
+
+function approvalItem(a, pending) {
+  var li = el("li", "goal-item");
+  var head = el("div", "goal-head");
+  head.appendChild(el("span", null, a.label || approvalKindLabel(a.kind)));
+  head.appendChild(el("span", "goal-pct", pending ? approvalKindLabel(a.kind) : approvalStatusLabel(a.status)));
+  li.appendChild(head);
+  var detail = approvalDetail(a);
+  if (detail) li.appendChild(el("p", "goal-detail", detail));
+  var meta = (a.createdAt ? formatDate(a.createdAt) : "");
+  if (a.note) meta += (meta ? " · " : "") + a.note;
+  if (meta) li.appendChild(el("p", "news-meta", meta));
+  if (pending) {
+    var actions = el("div", "goal-actions");
+    var approve = el("button", "btn mini primary", "Aprovar");
+    approve.type = "button";
+    approve.addEventListener("click", function () { decideApproval(a.id, "approve"); });
+    var deny = el("button", "btn mini", "Negar");
+    deny.type = "button";
+    deny.addEventListener("click", function () { decideApproval(a.id, "deny"); });
+    actions.appendChild(approve);
+    actions.appendChild(deny);
+    li.appendChild(actions);
+  }
+  return li;
+}
+
+function renderApprovals() {
+  var pendingList = byId("approval-pending");
+  if (!pendingList) return;
+  var approvals = (state && state.approvals) || [];
+  var pending = approvals.filter(function (a) { return a.status === "pendente"; });
+  var history = approvals.filter(function (a) { return a.status !== "pendente"; }).slice(0, 20);
+
+  pendingList.textContent = "";
+  if (!pending.length) pendingList.appendChild(el("li", "empty", "Nenhuma aprovação pendente."));
+  pending.forEach(function (a) { pendingList.appendChild(approvalItem(a, true)); });
+
+  var historyList = byId("approval-history");
+  historyList.textContent = "";
+  if (!history.length) historyList.appendChild(el("li", "empty", "Nenhuma decisão ainda."));
+  history.forEach(function (a) { historyList.appendChild(approvalItem(a, false)); });
+
+  var ruleList = byId("rule-list");
+  ruleList.textContent = "";
+  var rules = (state && state.rules) || [];
+  if (!rules.length) ruleList.appendChild(el("li", null, "Nenhuma regra permanente."));
+  rules.forEach(function (rule) {
+    var li = el("li", "history-item");
+    li.appendChild(el("span", null, (rule.decision === "allow" ? "permitir" : "negar") + " " + approvalKindLabel(rule.kind === "*" ? "qualquer" : rule.kind) + " quando o alvo casa com \"" + (rule.pattern || "*") + "\""));
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/rules/" + encodeURIComponent(rule.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("approval-feedback"), "Falha ao excluir a regra", true); });
+    });
+    li.appendChild(del);
+    ruleList.appendChild(li);
+  });
+
+  var auditList = byId("audit-list");
+  auditList.textContent = "";
+  var audit = ((state && state.audit) || []).slice(0, 15);
+  if (!audit.length) auditList.appendChild(el("li", null, "Nada auditado ainda."));
+  audit.forEach(function (entry) {
+    auditList.appendChild(el("li", null, formatDate(entry.ts) + " · " + entry.actor + " " + entry.action + (entry.target ? " · " + entry.target : "") + (entry.detail ? " · " + entry.detail : "")));
+  });
+}
+
+// ---------- pesquisa ----------
+
+function researchStatusLabel(status) {
+  if (status === "concluida") return "concluída";
+  if (status === "executando") return "executando";
+  if (status === "erro") return "erro";
+  return status || "";
+}
+
+function renderResearch() {
+  var list = byId("research-list");
+  if (!list) return;
+  list.textContent = "";
+  var jobs = (state && state.research) || [];
+  if (!jobs.length) {
+    list.appendChild(el("li", "empty", "Nenhuma pesquisa ainda."));
+    return;
+  }
+  jobs.forEach(function (job) {
+    var li = el("li", "goal-item");
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", null, job.query || "(sem consulta)"));
+    head.appendChild(el("span", "goal-pct", researchStatusLabel(job.status)));
+    li.appendChild(head);
+    li.appendChild(el("p", "news-meta", formatDate(job.createdAt) + (job.sources && job.sources.length ? " · " + job.sources.length + " fonte(s)" : "") + (job.items && job.items.length ? " · " + job.items.length + " item(ns)" : "")));
+    if (job.error) li.appendChild(el("p", "goal-detail", job.error));
+    if (job.summary) li.appendChild(el("pre", "research-summary", job.summary));
+    var actions = el("div", "goal-actions");
+    if (job.artifactId) {
+      var link = el("a", "btn mini", "Abrir relatório");
+      link.href = artifactHref(job.artifactId);
+      link.target = "_blank";
+      link.rel = "noopener";
+      actions.appendChild(link);
+    }
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/research/" + encodeURIComponent(job.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("research-feedback"), "Falha ao excluir a pesquisa", true); });
+    });
+    actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+}
+
+// ---------- atividade ----------
+
+function renderActivity() {
+  var list = byId("activity-list");
+  if (!list) return;
+  var usage = (state && state.usageToday) || { calls: 0, costUsd: 0 };
+  var cfg = (state && state.config) || {};
+  var cap = Number(cfg.model && cfg.model.dailyCapUsd) || 0;
+  var interruptions = (state && state.interruptionsToday) || 0;
+  var capBrief = Number(cfg.proactivity && cfg.proactivity.dailyCap);
+  if (!isFinite(capBrief)) capBrief = 0;
+  var summary = byId("activity-summary");
+  if (summary) {
+    summary.textContent = "Hoje: " + (usage.calls || 0) + " chamada(s) ao modelo, US$ " + Number(usage.costUsd || 0).toFixed(4) + (cap > 0 ? " de US$ " + cap.toFixed(2) : " sem teto") + ". Interrupções proativas: " + interruptions + (capBrief > 0 ? " de " + capBrief : "") + ".";
+  }
+  list.textContent = "";
+  var activity = ((state && state.activity) || []).slice().reverse();
+  if (!activity.length) {
+    list.appendChild(el("li", null, "Nada aconteceu ainda."));
+    return;
+  }
+  activity.slice(0, 120).forEach(function (entry) {
+    list.appendChild(el("li", null, formatDate(entry.ts) + " · " + entry.text));
+  });
+}
+
+// ---------- tarefas ----------
+
+function conversationLabel(id) {
+  if (!id) return "";
+  if (id === "main") return "principal";
+  var list = conversations();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) return conversationTitle(list[i]);
+  }
+  return id;
+}
+
+function renderTasks() {
+  var list = byId("task-list");
+  if (!list) return;
+  list.textContent = "";
+  var tasks = (state && state.tasks) || [];
+  if (!tasks.length) {
+    list.appendChild(el("li", "empty", "Nenhuma tarefa ainda."));
+    return;
+  }
+  tasks.forEach(function (task) {
+    var li = el("li", "site-item");
+    var label = el("label", "check task-check");
+    var box = el("input");
+    box.type = "checkbox";
+    box.checked = !!task.done;
+    box.addEventListener("change", function () {
+      postJSON("/api/tasks/" + encodeURIComponent(task.id), { done: box.checked }, "PATCH")
+        .then(function () { return refreshState(); })
+        .catch(function () {
+          box.checked = !box.checked;
+          setFeedback(byId("task-feedback"), "Falha ao atualizar a tarefa", true);
+        });
+    });
+    label.appendChild(box);
+    var text = el("span", task.done ? "task-done" : null, task.text || "");
+    label.appendChild(text);
+    li.appendChild(label);
+    if (task.conversationId) li.appendChild(el("p", "news-meta", "Ligada à conversa " + conversationLabel(task.conversationId)));
+    var actions = el("div", "goal-actions");
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/tasks/" + encodeURIComponent(task.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("task-feedback"), "Falha ao excluir a tarefa", true); });
+    });
+    actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+}
+
+// ---------- rotinas ----------
+
+function dayNames(days) {
+  var names = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  if (!days || !days.length) return "todos os dias";
+  return days.map(function (d) { return names[d] || String(d); }).join(", ");
+}
+
+function renderRoutines() {
+  var list = byId("routine-list");
+  if (!list) return;
+  list.textContent = "";
+  var routines = (state && state.routines) || [];
+  if (!routines.length) {
+    list.appendChild(el("li", "empty", "Nenhuma rotina cadastrada."));
+    return;
+  }
+  routines.forEach(function (routine) {
+    var li = el("li", "goal-item");
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", null, routine.title));
+    head.appendChild(el("span", "goal-pct", routine.at + " · " + (routine.enabled ? "ativa" : "desligada")));
+    li.appendChild(head);
+    li.appendChild(el("p", "news-meta", dayNames(routine.days) + (routine.lastRunDate ? " · última execução " + routine.lastRunDate : "")));
+    if (routine.instruction) li.appendChild(el("p", "goal-detail", routine.instruction));
+    var actions = el("div", "goal-actions");
+    var run = el("button", "btn mini primary", "Executar agora");
+    run.type = "button";
+    run.addEventListener("click", function () {
+      var fb = byId("routine-feedback");
+      postJSON("/api/routines/" + encodeURIComponent(routine.id) + "/run", {})
+        .then(function () { setFeedback(fb, "Rotina iniciada: " + routine.title); })
+        .catch(function () { setFeedback(fb, "Falha ao iniciar a rotina", true); });
+    });
+    var toggle = el("button", "btn mini", routine.enabled ? "Desligar" : "Ativar");
+    toggle.type = "button";
+    toggle.addEventListener("click", function () {
+      postJSON("/api/routines/" + encodeURIComponent(routine.id), { enabled: !routine.enabled }, "PATCH")
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("routine-feedback"), "Falha ao atualizar a rotina", true); });
+    });
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/routines/" + encodeURIComponent(routine.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("routine-feedback"), "Falha ao excluir a rotina", true); });
+    });
+    actions.appendChild(run);
+    actions.appendChild(toggle);
+    actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+}
+
+// ---------- especialistas ----------
+
+function renderExperts() {
+  var list = byId("expert-list");
+  if (!list) return;
+  list.textContent = "";
+  var experts = (state && state.experts) || [];
+  if (!experts.length) {
+    list.appendChild(el("li", "empty", "Nenhum especialista cadastrado."));
+    return;
+  }
+  experts.forEach(function (expert) {
+    var li = el("li", "goal-item");
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", null, expert.name));
+    head.appendChild(el("span", "goal-pct", expert.builtin ? "padrão" : "personalizado"));
+    li.appendChild(head);
+    if (expert.instructions) li.appendChild(el("p", "goal-detail", expert.instructions));
+    var actions = el("div", "goal-actions");
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/experts/" + encodeURIComponent(expert.id), { method: "DELETE" })
+        .then(function () { return refreshState(); })
+        .catch(function () { setFeedback(byId("expert-feedback"), "Falha ao excluir o especialista", true); });
+    });
+    actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+}
+
+// ---------- handoff da conversa ----------
+
+function renderHandoff() {
+  var form = byId("handoff-form");
+  if (!form) return;
+  var conv = currentConversation();
+  if (!conv) return;
+  var statusSel = byId("handoff-status");
+  if (statusSel && document.activeElement !== statusSel) statusSel.value = conv.status || "ociosa";
+  setVal("handoff-goal", conv.goal || "");
+  setVal("handoff-next", conv.nextStep || "");
+  var expertSel = byId("handoff-expert");
+  if (expertSel) {
+    var experts = (state && state.experts) || [];
+    var ids = [""].concat(experts.map(function (e) { return e.id; }));
+    var sig = ids.join("|");
+    if (expertSel._sig !== sig) {
+      expertSel._sig = sig;
+      expertSel.textContent = "";
+      var none = document.createElement("option");
+      none.value = "";
+      none.textContent = "Nenhum";
+      expertSel.appendChild(none);
+      experts.forEach(function (e) {
+        var o = document.createElement("option");
+        o.value = e.id;
+        o.textContent = e.name;
+        expertSel.appendChild(o);
+      });
+    }
+    if (document.activeElement !== expertSel) expertSel.value = conv.expertId || "";
+  }
+}
+
 // ---------- render geral ----------
 
 function render() {
   if (!state) return;
   renderStatus();
   renderChat();
+  renderHandoff();
   renderThreads();
   renderNews();
   renderMemory();
+  renderTasks();
   renderGoals();
   renderIdeas();
   renderSites();
+  renderApprovals();
+  renderResearch();
+  renderActivity();
+  renderRoutines();
+  renderExperts();
   renderConfig();
   syncThemeControls();
 }
@@ -1055,7 +1739,12 @@ function render() {
 
 function connectEvents() {
   if (typeof EventSource === "undefined") return;
-  var source = new EventSource("/api/events");
+  if (eventSource) {
+    try { eventSource.close(); } catch (e) {}
+  }
+  var url = "/api/events" + (remoteToken ? "?token=" + encodeURIComponent(remoteToken) : "");
+  var source = new EventSource(url);
+  eventSource = source;
 
   source.addEventListener("state", function (ev) {
     try {
@@ -1077,15 +1766,35 @@ function connectEvents() {
     onChatDone(data);
   });
 
+  source.addEventListener("chat_reset", function (ev) {
+    var data = {};
+    try {
+      data = JSON.parse(ev.data) || {};
+    } catch (e) {}
+    var convId = data.conversationId || "main";
+    delete pending[convId];
+    if (convId === activeConversationId) renderChat();
+  });
+
   source.addEventListener("memory_updated", function () { refreshState(); });
   source.addEventListener("news_done", function () { refreshState(); });
+  source.addEventListener("research_done", function () { refreshState(); });
+  source.addEventListener("brief_done", function () { refreshState(); });
 
   source.onerror = function () {
     source.close();
-    setTimeout(function () {
-      refreshState().then(connectEvents);
-    }, 2500);
+    if (eventSource === source) eventSource = null;
+    scheduleReconnect();
   };
+}
+
+function scheduleReconnect() {
+  setTimeout(function () {
+    refreshState().then(function (result) {
+      if (result === "ok" && state) connectEvents();
+      else if (result === "retry") scheduleReconnect();
+    });
+  }, 2500);
 }
 
 // ---------- setup ----------
@@ -1094,6 +1803,7 @@ function setup() {
   try {
     currentMode = localStorage.getItem("opin.theme") || "escuro";
     currentAccent = localStorage.getItem("opin.accent") || "azul";
+    remoteToken = localStorage.getItem("opin.remoteToken") || "";
   } catch (e) {}
   applyTheme(currentMode, currentAccent);
 
@@ -1117,6 +1827,8 @@ function setup() {
   var setTabs = document.querySelectorAll(".set-tab");
   for (var t = 0; t < setTabs.length; t++) {
     (function (tab) {
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", tab.classList.contains("active") ? "true" : "false");
       tab.addEventListener("click", function () {
         switchSettingsTab(tab.getAttribute("data-set"));
       });
@@ -1232,6 +1944,24 @@ function setup() {
       });
   });
 
+  // pesquisa de fundo
+  byId("research-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("research-feedback");
+    var input = byId("research-query");
+    var query = String(input.value || "").trim();
+    if (!query) return;
+    postJSON("/api/research", { query: query })
+      .then(function () {
+        input.value = "";
+        setFeedback(fb, "Pesquisa iniciada");
+        return refreshState();
+      })
+      .catch(function (err) {
+        setFeedback(fb, err && err.message ? err.message : "Falha ao iniciar a pesquisa", true);
+      });
+  });
+
   // notícias
   byId("news-refresh").addEventListener("click", function () {
     var btn = this;
@@ -1337,8 +2067,370 @@ function setup() {
     loadModels(true);
   });
 
-  refreshState().then(function () {
+  // login remoto
+  byId("login-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var token = val("login-token").trim();
+    if (!token) return;
+    remoteToken = token;
+    try { localStorage.setItem("opin.remoteToken", token); } catch (e) {}
+    refreshState().then(function (result) {
+      if (result === "ok") {
+        setFeedback(byId("login-feedback"), "");
+        byId("login-token").value = "";
+        connectEvents();
+        var input = byId("chat-input");
+        if (input) input.focus();
+      } else if (result === "locked") {
+        setFeedback(byId("login-feedback"), "Muitas tentativas. Aguarde um minuto.", true);
+      } else {
+        remoteToken = "";
+        try { localStorage.removeItem("opin.remoteToken"); } catch (e) {}
+        setFeedback(byId("login-feedback"), "Token recusado", true);
+      }
+    });
+  });
+
+  // handoff
+  byId("handoff-toggle").addEventListener("click", function () {
+    var form = byId("handoff-form");
+    form.hidden = !form.hidden;
+    this.setAttribute("aria-expanded", form.hidden ? "false" : "true");
+    if (!form.hidden) renderHandoff();
+  });
+
+  byId("handoff-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("handoff-feedback");
+    postJSON("/api/conversations/" + encodeURIComponent(activeConversationId), {
+      status: val("handoff-status"),
+      goal: val("handoff-goal"),
+      nextStep: val("handoff-next"),
+      expertId: val("handoff-expert")
+    }, "PATCH")
+      .then(function () {
+        setFeedback(fb, "Detalhes salvos");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao salvar", true); });
+  });
+
+  byId("orchestrate-btn").addEventListener("click", function () {
+    var fb = byId("handoff-feedback");
+    var input = byId("chat-input");
+    var message = String(input.value || "").trim();
+    if (!message) {
+      setFeedback(fb, "Escreva no campo do chat o pedido a orquestrar", true, 5000);
+      input.focus();
+      return;
+    }
+    postJSON("/api/orchestrate", { message: message, conversationId: activeConversationId })
+      .then(function () {
+        input.value = "";
+        autosize(input);
+        updateSendState();
+        setFeedback(fb, "Orquestração iniciada");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao orquestrar", true); });
+  });
+
+  // memória: busca e esquecer
+  byId("memory-search-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var q = val("memory-search").trim();
+    var list = byId("memory-search-results");
+    list.textContent = "";
+    if (!q) return;
+    api("/api/memory/search?q=" + encodeURIComponent(q))
+      .then(function (data) {
+        var current = (data && data.current) || [];
+        var history = (data && data.history) || [];
+        if (!current.length && !history.length) {
+          list.appendChild(el("li", null, "Nada encontrado."));
+          return;
+        }
+        current.forEach(function (entry) {
+          list.appendChild(el("li", null, "atual (" + entry.field + "): " + entry.line));
+        });
+        history.slice(0, 10).forEach(function (entry) {
+          list.appendChild(el("li", null, "versão " + formatDate(entry.ts) + " (" + entry.field + "): " + entry.line));
+        });
+      })
+      .catch(function () { list.appendChild(el("li", null, "Falha na busca.")); });
+  });
+
+  byId("memory-forget-btn").addEventListener("click", function () {
+    var fb = byId("memory-edit-feedback");
+    var term = val("memory-forget").trim();
+    if (!term) {
+      setFeedback(fb, "Informe um termo", true);
+      return;
+    }
+    postJSON("/api/memory/forget", { term: term })
+      .then(function (data) {
+        var removed = (data && data.removed) || 0;
+        setFeedback(fb, removed ? (removed === 1 ? "1 linha removida" : removed + " linhas removidas") : "Nada correspondia ao termo");
+        byId("memory-forget").value = "";
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao esquecer", true); });
+  });
+
+  // tarefas
+  byId("task-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var input = byId("task-input");
+    var text = String(input.value || "").trim();
+    if (!text) return;
+    postJSON("/api/tasks", { text: text })
+      .then(function () {
+        input.value = "";
+        return refreshState();
+      })
+      .catch(function () {});
+  });
+
+  // feeds
+  byId("feed-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("feed-feedback");
+    postJSON("/api/feeds", { name: val("feed-name").trim(), url: val("feed-url").trim() })
+      .then(function () {
+        byId("feed-name").value = "";
+        byId("feed-url").value = "";
+        setFeedback(fb, "Feed adicionado");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao adicionar feed", true); });
+  });
+
+  // configurações: persona
+  byId("persona-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("persona-feedback");
+    postJSON("/api/config", {
+      persona: {
+        name: val("persona-name"),
+        language: val("persona-language"),
+        tone: val("persona-tone"),
+        guidelines: val("persona-guidelines")
+      }
+    })
+      .then(function () {
+        setFeedback(fb, "Persona salva");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao salvar a persona", true); });
+  });
+
+  // configurações: proatividade
+  byId("proactivity-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("proactivity-feedback");
+    var capRaw = String(val("proactivity-cap") || "").trim();
+    var currentCap = state && state.config && state.config.proactivity && state.config.proactivity.dailyCap != null
+      ? state.config.proactivity.dailyCap
+      : 5;
+    var cap = capRaw === "" ? currentCap : Number(capRaw);
+    if (!isFinite(cap) || cap < 0 || cap > 20) {
+      setFeedback(fb, "Informe um limite entre 0 e 20", true);
+      return;
+    }
+    postJSON("/api/config", {
+      briefing: { enabled: byId("briefing-enabled").checked, at: val("briefing-at") },
+      proactivity: {
+        level: val("proactivity-level"),
+        quietHours: [val("quiet-start"), val("quiet-end")],
+        dailyCap: cap
+      }
+    })
+      .then(function () {
+        setFeedback(fb, "Proatividade salva");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao salvar a proatividade", true); });
+  });
+
+  byId("brief-run").addEventListener("click", function () {
+    var fb = byId("proactivity-feedback");
+    postJSON("/api/briefing/run", {})
+      .then(function (data) {
+        setFeedback(fb, data && data.delivered ? "Brief entregue no chat" : "Brief não entregue");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao entregar o brief", true); });
+  });
+
+  // configurações: rotinas
+  byId("routine-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("routine-feedback");
+    var title = val("routine-title").trim();
+    if (!title) return;
+    var days = [];
+    var boxes = document.querySelectorAll("#routine-days input[type=checkbox]");
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) days.push(Number(boxes[i].value));
+    }
+    postJSON("/api/routines", {
+      title: title,
+      instruction: val("routine-instruction"),
+      at: val("routine-at") || "09:00",
+      days: days
+    })
+      .then(function () {
+        byId("routine-title").value = "";
+        byId("routine-instruction").value = "";
+        for (var j = 0; j < boxes.length; j++) boxes[j].checked = false;
+        setFeedback(fb, "Rotina adicionada");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao adicionar rotina", true); });
+  });
+
+  // configurações: permissões
+  byId("sandbox-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("sandbox-feedback");
+    postJSON("/api/config", {
+      sandbox: {
+        researchEnabled: byId("sandbox-research").checked,
+        maxFetchBytes: Number(val("sandbox-maxbytes")) || 200000,
+        timeoutMs: Number(val("sandbox-timeout")) || 8000
+      }
+    })
+      .then(function () {
+        setFeedback(fb, "Permissões salvas");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao salvar permissões", true); });
+  });
+
+  // configurações: acesso remoto
+  function applyRemoteToken(token) {
+    remoteToken = token || "";
+    try {
+      if (remoteToken) localStorage.setItem("opin.remoteToken", remoteToken);
+      else localStorage.removeItem("opin.remoteToken");
+    } catch (e) {}
+    var field = byId("remote-token");
+    if (field) field.value = remoteToken;
     connectEvents();
+  }
+
+  byId("remote-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("remote-feedback");
+    var enabled = byId("remote-enabled").checked;
+    postJSON("/api/config", { remote: { enabled: enabled } })
+      .then(function (data) {
+        var token = data && data.config && data.config.remote ? data.config.remote.token : "";
+        if (enabled) applyRemoteToken(token || remoteToken);
+        else applyRemoteToken("");
+        setFeedback(fb, enabled ? "Token exigido nas rotas de API" : "Acesso remoto desligado");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao salvar", true); });
+  });
+
+  byId("remote-rotate").addEventListener("click", function () {
+    var fb = byId("remote-feedback");
+    postJSON("/api/remote/rotate", {})
+      .then(function (data) {
+        var token = data && data.token ? data.token : "";
+        if (token) applyRemoteToken(token);
+        setFeedback(fb, "Novo token gerado");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao gerar token", true); });
+  });
+
+  // configurações: especialistas
+  byId("expert-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("expert-feedback");
+    var name = val("expert-name").trim();
+    if (!name) return;
+    postJSON("/api/experts", { name: name, instructions: val("expert-instructions") })
+      .then(function () {
+        byId("expert-name").value = "";
+        byId("expert-instructions").value = "";
+        setFeedback(fb, "Especialista adicionado");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao adicionar especialista", true); });
+  });
+
+  // configurações: custo
+  byId("cost-form").addEventListener("input", function () { costFormDirty = true; });
+  byId("fallback-add").addEventListener("click", function () {
+    costFormDirty = true;
+    addFallbackRow("", "");
+  });
+  byId("cost-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("cost-feedback");
+    var prices = {};
+    var raw = val("cost-prices").trim();
+    if (raw) {
+      try {
+        prices = JSON.parse(raw);
+      } catch (e) {
+        setFeedback(fb, "JSON de preços inválido", true);
+        return;
+      }
+      if (!prices || typeof prices !== "object" || Array.isArray(prices)) {
+        setFeedback(fb, "Preços devem ser um objeto JSON", true);
+        return;
+      }
+      var priceKeys = Object.keys(prices);
+      for (var k = 0; k < priceKeys.length; k++) {
+        var entry = prices[priceKeys[k]];
+        var inPrice = entry && Number(entry.inputPer1M);
+        var outPrice = entry && Number(entry.outputPer1M);
+        if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+            !isFinite(inPrice) || inPrice < 0 || !isFinite(outPrice) || outPrice < 0) {
+          setFeedback(fb, "Cada preço precisa de inputPer1M e outputPer1M numéricos", true);
+          return;
+        }
+      }
+    }
+    var capRaw = String(val("cost-cap") || "").trim();
+    var currentCap = state && state.config && state.config.model && state.config.model.dailyCapUsd != null
+      ? state.config.model.dailyCapUsd
+      : 0;
+    var capUsd = capRaw === "" ? currentCap : Number(capRaw);
+    if (!isFinite(capUsd) || capUsd < 0) {
+      setFeedback(fb, "Informe um teto em dólares igual ou maior que zero", true);
+      return;
+    }
+    var fallbacks = [];
+    var rows = document.querySelectorAll("#fallback-rows .fallback-row");
+    for (var i = 0; i < rows.length; i++) {
+      var p = rows[i].querySelector(".fb-provider");
+      var m = rows[i].querySelector(".fb-model");
+      if (p && m && p.value.trim() && m.value.trim()) {
+        fallbacks.push({ provider: p.value.trim(), model: m.value.trim() });
+      }
+    }
+    postJSON("/api/config", {
+      model: {
+        fallbacks: fallbacks,
+        dailyCapUsd: capUsd,
+        prices: prices
+      }
+    })
+      .then(function () {
+        costFormDirty = false;
+        setFeedback(fb, "Custo salvo");
+        return refreshState();
+      })
+      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao salvar custo", true); });
+  });
+
+  refreshState().then(function () {
+    if (state) connectEvents();
     loadModels(false);
   });
   if (typeof EventSource === "undefined") {

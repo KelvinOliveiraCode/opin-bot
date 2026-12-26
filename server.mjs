@@ -1,12 +1,29 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { clampConfig, deepMerge, loadConfig, saveConfig } from "./lib/config.mjs";
-import { Store } from "./lib/store.mjs";
+import {
+  clampConfig,
+  deepMerge,
+  generateRemoteToken,
+  loadConfig,
+  saveConfig
+} from "./lib/config.mjs";
+import { Store, actionTarget, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { collectNews } from "./lib/news.mjs";
+import { effectiveSandbox } from "./lib/sandbox.mjs";
+import { runResearch } from "./lib/research.mjs";
+import {
+  buildAttempts,
+  computeCost,
+  effectiveProactivity,
+  overBudget,
+  priceFor,
+  remainingBudget
+} from "./lib/router.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,14 +38,23 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8"
 };
 
-const PERSONA = [
-  "Você é o OPIN BOT, o assistente pessoal do usuário neste computador.",
-  "Responda em português do Brasil, direto, útil e sem enrolação.",
-  "Você conversa com o usuário pelo chat do OPIN BOT. Neste chat você não executa comandos, não edita arquivos e não navega; apenas responde, orienta e ajuda a pensar.",
-  "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
-  "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
-  "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
-].join(" ");
+export function buildPersona(cfg = {}) {
+  const p = cfg.persona || {};
+  const name = String(p.name || "OPIN BOT").trim() || "OPIN BOT";
+  const language = String(p.language || "português do Brasil").trim() || "português do Brasil";
+  const tone = String(p.tone || "direto, útil e sem enrolação").trim() || "direto, útil e sem enrolação";
+  const parts = [
+    `Você é o ${name}, o assistente pessoal do usuário neste computador.`,
+    `Responda em ${language}, ${tone}.`,
+    "Você conversa com o usuário pelo chat do OPIN BOT. Neste chat você não executa comandos, não edita arquivos e não navega; apenas responde, orienta e ajuda a pensar.",
+    "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
+    "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
+    "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
+  ];
+  const extra = String(p.guidelines || "").trim();
+  if (extra) parts.push(`Orientações do usuário: ${extra}`);
+  return parts.join(" ");
+}
 
 const MEMORY_PERSONA = [
   "Você é o consolidador de memória do OPIN BOT.",
@@ -42,6 +68,7 @@ const MEMORY_PERSONA = [
 
 const MEMORY_MAIN_MARKER = "<!-- pi-memory: general -->";
 const MEMORY_TEMP_MARKER = "<!-- pi-memory-session: opin-bot-main -->";
+const NOTICE_PREFIX = "Não consegui falar com o motor Pi agora. Detalhe: ";
 
 export function buildMemoryPrompt(current, userText, assistantText) {
   return [
@@ -109,6 +136,24 @@ function localTimeKey(d) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function clockMinutes(value) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || ""));
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function inQuietHours(now, quiet) {
+  if (!Array.isArray(quiet) || quiet.length < 2) return false;
+  const start = clockMinutes(quiet[0]);
+  const end = clockMinutes(quiet[1]);
+  if (start === null || end === null || start === end) return false;
+  const current = now.getHours() * 60 + now.getMinutes();
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
+
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -138,6 +183,8 @@ async function readBody(req, maxBytes = 1024 * 1024) {
   }
 }
 
+const APPROVAL_KINDS = ["site.add", "reminder.add", "task.add"];
+
 export function createApp(options = {}) {
   const rootDir = options.rootDir || __dirname;
   const configPath = options.configPath || path.join(rootDir, "config.json");
@@ -146,6 +193,7 @@ export function createApp(options = {}) {
   const publicDir = options.publicDir || path.join(rootDir, "public");
   const piFactory = options.piFactory || ((opts) => new PiClient(opts));
   const collector = options.collector || collectNews;
+  const researchFetch = options.researchFetch || globalThis.fetch;
   const modelsProvider = options.modelsProvider || listPiModels;
   const autoStartScheduler = options.autoStartScheduler !== false;
 
@@ -158,7 +206,7 @@ export function createApp(options = {}) {
   function snapshot() {
     return {
       now: new Date().toISOString(),
-      bot: { name: "OPIN BOT", ...bot },
+      bot: { name: cfg.persona?.name || "OPIN BOT", ...bot },
       config: cfg,
       memory: store.readMemory(),
       conversations: store.listConversations(),
@@ -166,6 +214,25 @@ export function createApp(options = {}) {
       ideas: store.state.ideas,
       reminders: store.state.reminders,
       sites: store.state.sites,
+      tasks: store.state.tasks,
+      approvals: store.state.approvals,
+      rules: store.state.rules,
+      audit: store.state.audit,
+      artifacts: store.state.artifacts.map((artifact) => ({
+        id: artifact.id,
+        title: artifact.title,
+        kind: artifact.kind,
+        conversationId: artifact.conversationId,
+        createdAt: artifact.createdAt
+      })),
+      research: store.state.research,
+      routines: store.state.routines,
+      experts: store.state.experts,
+      feeds: store.state.feeds,
+      memoryHistory: store.state.memoryHistory,
+      usage: store.state.usage.slice(-30),
+      usageToday: store.todayUsage(),
+      interruptionsToday: store.interruptionsToday(localDateKey(new Date())),
       memoryFiles: {
         main: store.memoryMainPath,
         temp: store.memoryTempPath
@@ -199,9 +266,27 @@ export function createApp(options = {}) {
     store.addActivity(kind, text);
   }
 
+  // ---------- modelo, uso e orçamento ----------
+
+  function overDailyBudget() {
+    return overBudget(store.todayUsage(), cfg.model.dailyCapUsd);
+  }
+
+  function recordModelUsage({ role, provider, model, result, ok = true, note = "" }) {
+    const usage = result?.usage || {};
+    const tokensIn = Math.max(0, Number(usage.tokensIn) || 0);
+    const tokensOut = Math.max(0, Number(usage.tokensOut) || 0);
+    const costUsd = ok ? computeCost({ tokensIn, tokensOut }, priceFor(cfg.model.prices, provider, model)) : 0;
+    return store.recordUsage({ role, provider, model, ok, tokensIn, tokensOut, costUsd, note });
+  }
+
   // ---------- Pi chat ----------
+
   let pi = null;
   let piConversationId = null;
+  let piModelKey = null;
+  let piExpertKey = "";
+  let piPersonaKey = "";
   let chatQueue = Promise.resolve();
 
   async function stopPiInstance(client) {
@@ -212,28 +297,50 @@ export function createApp(options = {}) {
     }
   }
 
-  async function getPi(conversationId) {
-    if (pi && pi.running && piConversationId === conversationId) return pi;
+  function expertSuffix(expertId) {
+    if (!expertId) return "";
+    const expert = store.getExpert(expertId);
+    if (!expert) return "";
+    return `\n\n[Especialista ativo: ${expert.name}]\n${expert.instructions}`.trimEnd();
+  }
+
+  async function getPi(conversationId, target, { expertId = "" } = {}) {
+    const modelKey = `${target.provider}/${target.model}`;
+    const systemPrompt = buildPersona(cfg) + expertSuffix(expertId);
+    const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
+    if (
+      pi &&
+      pi.running &&
+      piConversationId === conversationId &&
+      piModelKey === modelKey &&
+      piExpertKey === expertId &&
+      piPersonaKey === personaKey
+    ) {
+      return pi;
+    }
     if (pi) {
       const old = pi;
       pi = null;
       piConversationId = null;
+      piModelKey = null;
       await stopPiInstance(old);
     }
-    const chatModel = cfg.model.chat;
     const sessionId = conversationId === "main" ? "opin-bot-main" : `opin-bot-${conversationId}`;
     const client = piFactory({
       cwd: rootDir,
-      provider: chatModel.provider,
-      model: chatModel.model,
+      provider: target.provider,
+      model: target.model,
       sessionId,
       ephemeral: false,
-      extraArgs: ["--system-prompt", PERSONA, "--no-tools", "--no-extensions"],
+      extraArgs: ["--system-prompt", systemPrompt, "--no-tools", "--no-extensions"],
       timeoutMs: 180000
     });
     if (typeof client.start === "function") await client.start();
     pi = client;
     piConversationId = conversationId;
+    piModelKey = modelKey;
+    piExpertKey = expertId;
+    piPersonaKey = personaKey;
     return client;
   }
 
@@ -241,6 +348,9 @@ export function createApp(options = {}) {
     const old = pi;
     pi = null;
     piConversationId = null;
+    piModelKey = null;
+    piExpertKey = "";
+    piPersonaKey = "";
     if (old && typeof old.stop === "function") {
       try {
         Promise.resolve(old.stop()).catch(() => {});
@@ -259,33 +369,63 @@ export function createApp(options = {}) {
   }
 
   async function handleChat({ conversationId = "main", message }) {
-    if (!store.getConversation(conversationId)) return;
+    const conv = store.getConversation(conversationId);
+    if (!conv) return;
+    store.setConversationStatus(conversationId, "em andamento");
     setBot("trabalhando", "lendo sua mensagem");
     let reply = null;
     try {
-      const client = await getPi(conversationId);
-      setBot("trabalhando", "pensando");
       const memory = store.readMemory();
       const contextParts = [];
       if (memory.main.trim()) contextParts.push(`[Memória principal do usuário]\n${memory.main.trim().slice(0, 6000)}`);
       if (memory.temp.trim()) contextParts.push(`[Memória temporária da sessão]\n${memory.temp.trim().slice(0, 3000)}`);
       const promptText = contextParts.length ? `${contextParts.join("\n\n")}\n\n[Mensagem do usuário]\n${message}` : message;
-      const result = await client.prompt(promptText, {
-        onDelta: (delta) => broadcast("chat_delta", { conversationId, text: delta })
-      });
-      const text = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
-      store.addMessage(conversationId, "assistant", text);
+      const attempts = buildAttempts(cfg.model.chat, cfg.model.fallbacks);
+      let lastError = null;
+      for (let i = 0; i < attempts.length; i++) {
+        const target = attempts[i];
+        let streamed = false;
+        try {
+          const client = await getPi(conversationId, target, { expertId: conv.expertId || "" });
+          setBot("trabalhando", "pensando");
+          const result = await client.prompt(promptText, {
+            onDelta: (delta) => {
+              streamed = true;
+              broadcast("chat_delta", { conversationId, text: delta });
+            }
+          });
+          recordModelUsage({ role: "chat", ...target, result, ok: true, note: target.source });
+          const text = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
+          store.addMessage(conversationId, "assistant", text);
+          reply = text;
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          recordModelUsage({ role: "chat", ...target, ok: false, note: target.source });
+          resetPi();
+          if (streamed) {
+            lastError = err;
+            broadcast("chat_reset", { conversationId });
+          }
+          if (i < attempts.length - 1) {
+            logActivity("model_fallback", `Modelo ${target.model} falhou; tentando ${attempts[i + 1].model}`);
+            broadcastState();
+          }
+        }
+      }
+      if (reply === null) throw lastError || new Error("falha desconhecida");
+      store.updateConversation(conversationId, { status: conv.parallel ? "aguardando você" : "ociosa" });
       logActivity("chat", conversationId === "main" ? "Respondeu no chat principal" : "Respondeu em conversa paralela");
-      broadcast("chat_done", { conversationId, text });
+      broadcast("chat_done", { conversationId, text: reply });
       broadcastState();
-      reply = text;
     } catch (err) {
       const detail = String(err?.message || err).slice(0, 400);
       console.error("[opin-bot] erro no chat:", detail);
-      const notice = `Não consegui falar com o motor Pi agora. Detalhe: ${detail}`;
+      const notice = `${NOTICE_PREFIX}${detail}`;
       store.addMessage(conversationId, "assistant", notice);
+      store.updateConversation(conversationId, { status: "ociosa" });
       logActivity("chat_error", "Falha ao chamar o Pi");
-      resetPi();
       broadcast("chat_done", { conversationId, text: notice });
       broadcastState();
     } finally {
@@ -295,9 +435,15 @@ export function createApp(options = {}) {
   }
 
   // ---------- memória incremental ----------
+
   let memoryQueue = Promise.resolve();
 
   async function runMemoryUpdate(userText, assistantText) {
+    if (overDailyBudget()) {
+      logActivity("budget", "Revisão da memória adiada: teto diário de custo atingido");
+      broadcastState();
+      return;
+    }
     const bgModel = cfg.model.background || cfg.model.chat;
     const client = piFactory({
       cwd: rootDir,
@@ -308,13 +454,23 @@ export function createApp(options = {}) {
       timeoutMs: 120000
     });
     let raw = "";
+    let usageResult = null;
+    let failed = "";
     try {
       if (client && typeof client.start === "function") await client.start();
       const result = await client.prompt(buildMemoryPrompt(store.readMemory(), userText, assistantText));
+      usageResult = result;
       raw = String(result?.text || "");
+    } catch (err) {
+      failed = String(err?.message || err);
     } finally {
       await stopPiInstance(client);
     }
+    if (failed) {
+      recordModelUsage({ role: "background", provider: bgModel.provider, model: bgModel.model, ok: false });
+      throw new Error(failed);
+    }
+    recordModelUsage({ role: "background", provider: bgModel.provider, model: bgModel.model, result: usageResult, ok: true });
     const current = store.readMemory();
     const parsed = parseMemoryUpdate(raw, current);
     if (!parsed) {
@@ -325,7 +481,7 @@ export function createApp(options = {}) {
     const nextMain = preserveMarker(parsed.main, current.main, MEMORY_MAIN_MARKER);
     const nextTemp = preserveMarker(parsed.temp, current.temp, MEMORY_TEMP_MARKER);
     if (nextMain === current.main && nextTemp === current.temp) return;
-    store.writeMemory({ main: nextMain, temp: nextTemp });
+    store.writeMemory({ main: nextMain, temp: nextTemp, reason: "revisão automática" });
     store.markMemoryUpdated();
     logActivity("memory", "Memória revisada pelo modelo de fundo");
     broadcast("memory_updated", { updatedAt: store.state.meta.memoryUpdatedAt });
@@ -347,6 +503,7 @@ export function createApp(options = {}) {
   }
 
   // ---------- notícias ----------
+
   let refreshingNews = false;
 
   async function refreshNews({ reason = "manual" } = {}) {
@@ -357,10 +514,11 @@ export function createApp(options = {}) {
       const result = await collector({
         prompt: cfg.news.prompt,
         interests: cfg.news.interests,
-        limit: cfg.news.limit
+        limit: cfg.news.limit,
+        feeds: store.enabledFeeds()
       });
       const items = Array.isArray(result?.items) ? result.items : [];
-      store.setNews(items, Array.isArray(result?.queries) ? result.queries : []);
+      store.setNews(items, Array.isArray(result?.queries) ? result.queries : [], Array.isArray(result?.sources) ? result.sources : []);
       if (Array.isArray(result?.sources) && result.sources.length) {
         store.recordSiteUses(result.sources, "Notícias");
       }
@@ -377,17 +535,474 @@ export function createApp(options = {}) {
     return { accepted: true };
   }
 
+  // ---------- aprovações, regras e auditoria ----------
+
+  function executeApprovalAction(kind, payload = {}) {
+    if (kind === "site.add") {
+      const site = store.addSite({ name: payload.name, url: payload.url, purpose: payload.purpose || "Aprovado pelo usuário" });
+      return { siteId: site.id, url: site.url };
+    }
+    if (kind === "reminder.add") {
+      const text = String(payload.text || "").trim();
+      if (!text) {
+        const err = new Error("Lembrete sem texto");
+        err.status = 400;
+        throw err;
+      }
+      const reminder = store.addReminder({ text, at: payload.at || new Date().toISOString(), conversationId: payload.conversationId || "" });
+      return { reminderId: reminder.id };
+    }
+    if (kind === "task.add") {
+      const text = String(payload.text || "").trim();
+      if (!text) {
+        const err = new Error("Tarefa sem texto");
+        err.status = 400;
+        throw err;
+      }
+      const task = store.addTask({ text, conversationId: payload.conversationId || "" });
+      return { taskId: task.id };
+    }
+    const err = new Error("Tipo de ação desconhecido");
+    err.status = 400;
+    throw err;
+  }
+
+  function proposeApproval({ kind, label = "", payload = {} } = {}) {
+    if (!APPROVAL_KINDS.includes(kind)) {
+      const err = new Error("Tipo de aprovação inválido");
+      err.status = 400;
+      throw err;
+    }
+    const rule = store.findRule(kind, payload);
+    const target = actionTarget(kind, payload);
+    if (rule && rule.decision === "deny") {
+      const approval = store.addApproval({ kind, label, payload, status: "auto_negada", ruleId: rule.id, note: "Regra permanente negou" });
+      store.addAudit("regra", "ação negada automaticamente", target, `${kind} por regra ${rule.pattern || "*"}`);
+      logActivity("approval", `Ação ${kind} negada por regra: ${target}`.slice(0, 140));
+      broadcastState();
+      return { approval, executed: false };
+    }
+    if (rule && rule.decision === "allow") {
+      let executed = false;
+      let note = "Regra permanente aprovou";
+      try {
+        executeApprovalAction(kind, payload);
+        executed = true;
+      } catch (err) {
+        note = "Regra aprovou, mas a ação falhou: " + String(err?.message || err).slice(0, 100);
+      }
+      const approval = store.addApproval({ kind, label, payload, status: executed ? "auto_aprovada" : "auto_negada", ruleId: rule.id, note });
+      store.addAudit("regra", executed ? "ação executada automaticamente" : "ação automática falhou", target, `${kind} por regra ${rule.pattern || "*"}`);
+      logActivity("approval", `Ação ${kind} ${executed ? "executada" : "negada"} por regra: ${target}`.slice(0, 140));
+      broadcastState();
+      return { approval, executed };
+    }
+    const approval = store.addApproval({ kind, label, payload, status: "pendente" });
+    logActivity("approval", `Aprovação pendente: ${kind} ${target}`.slice(0, 140));
+    broadcastState();
+    return { approval, executed: false };
+  }
+
+  function decideApproval(id, { decision, remember = false, note = "" } = {}) {
+    const approval = store.state.approvals.find((item) => item.id === id);
+    if (!approval) {
+      const err = new Error("Aprovação não encontrada");
+      err.status = 404;
+      throw err;
+    }
+    if (approval.status !== "pendente") {
+      const err = new Error("Aprovação já decidida");
+      err.status = 409;
+      throw err;
+    }
+    if (decision !== "approve" && decision !== "deny") {
+      const err = new Error("Decisão inválida");
+      err.status = 400;
+      throw err;
+    }
+    const target = actionTarget(approval.kind, approval.payload);
+    let ruleId = null;
+    if (remember) {
+      const pattern = approval.kind === "site.add" ? target : "*";
+      const rule = store.addRule({ kind: approval.kind, pattern, decision: decision === "approve" ? "allow" : "deny" });
+      if (rule) ruleId = rule.id;
+    }
+    if (decision === "approve") {
+      try {
+        executeApprovalAction(approval.kind, approval.payload);
+      } catch (err) {
+        const e = new Error("Não foi possível executar: " + String(err?.message || err));
+        e.status = 400;
+        throw e;
+      }
+      store.updateApproval(id, { status: "aprovada", ruleId: ruleId || approval.ruleId || null, note });
+    } else {
+      store.updateApproval(id, { status: "negada", ruleId: ruleId || approval.ruleId || null, note });
+    }
+    store.addAudit(
+      "usuário",
+      decision === "approve" ? "aprovou ação" : "negou ação",
+      target,
+      `${approval.kind}${ruleId ? " com regra permanente" : ""}`
+    );
+    logActivity("approval", `Ação ${approval.kind} ${decision === "approve" ? "aprovada" : "negada"}: ${target}`.slice(0, 140));
+    broadcastState();
+    return store.state.approvals.find((item) => item.id === id);
+  }
+
+  function hasSiteOrPendingApproval(url) {
+    const normalized = normalizeSiteUrl(url);
+    if (!normalized) return true;
+    if (store.state.sites.some((site) => site.url === normalized)) return true;
+    return store.state.approvals.some(
+      (item) => item.kind === "site.add" && item.status === "pendente" && normalizeSiteUrl(item.payload?.url) === normalized
+    );
+  }
+
+  // ---------- pesquisa de fundo somente leitura ----------
+
+  let researchQueue = Promise.resolve();
+
+  function researchMarkdown(result) {
+    const parts = [`# ${result.title}`, "", result.summary, "", "## Itens"];
+    result.items.forEach((item, index) => {
+      parts.push(`${index + 1}. [${item.title}](${item.url})${item.source ? ` (${item.source})` : ""}`);
+    });
+    return parts.join("\n");
+  }
+
+  function enqueueResearch(job) {
+    researchQueue = researchQueue
+      .then(() => executeResearch(job))
+      .catch((err) => console.error("[opin-bot] pesquisa:", err?.message || err));
+    return researchQueue;
+  }
+
+  async function executeResearch(job) {
+    try {
+      const result = await runResearch({
+        query: job.query,
+        collector,
+        sandbox: cfg.sandbox,
+        fetchImpl: researchFetch
+      });
+      if (result.sources.length) store.recordSiteUses(result.sources, "Pesquisa");
+      const artifact = store.addArtifact({
+        title: result.title,
+        kind: "relatorio",
+        content: researchMarkdown(result),
+        conversationId: job.conversationId
+      });
+      const cardLines = result.lines.slice(0, 12);
+      const entry = store.addMessage(job.conversationId, "assistant", `Pesquisa concluída: ${job.query}`, {
+        card: { title: result.title, lines: cardLines },
+        artifactId: artifact.id
+      });
+      store.updateResearch(job.id, {
+        status: "concluida",
+        summary: result.summary,
+        items: result.items,
+        sources: result.sources,
+        pages: result.pages,
+        queries: result.queries,
+        artifactId: artifact.id,
+        messageId: entry?.id || ""
+      });
+      logActivity("research", `Pesquisa concluída: ${job.query}`.slice(0, 140));
+      for (const source of result.sources.slice(0, 3)) {
+        if (!source || !source.url || hasSiteOrPendingApproval(source.url)) continue;
+        proposeApproval({
+          kind: "site.add",
+          label: `Guardar fonte ${source.name || source.url}`.slice(0, 160),
+          payload: { name: source.name || "", url: source.url, purpose: `Fonte da pesquisa: ${job.query}`.slice(0, 160) }
+        });
+      }
+      broadcast("research_done", { id: job.id, status: "concluida" });
+    } catch (err) {
+      const detail = String(err?.message || err).slice(0, 300);
+      store.updateResearch(job.id, { status: "erro", error: detail });
+      logActivity("research_error", `Pesquisa falhou: ${detail}`.slice(0, 200));
+    }
+    broadcastState();
+  }
+
+  // ---------- brief e proatividade ----------
+
+  function buildBriefLines(now = new Date()) {
+    const lines = [];
+    const news = store.state.news;
+    if (news.items?.length) {
+      lines.push(`Notícias (${news.items.length}):`);
+      news.items.slice(0, 3).forEach((item, index) => {
+        lines.push(`${index + 1}. ${item.title}${item.source ? ` (${item.source})` : ""}`);
+      });
+    } else {
+      lines.push("Notícias: nenhuma busca ainda. Use Buscar agora na tela de Notícias.");
+    }
+    const activeGoals = store.state.goals.filter((g) => g.status === "ativa");
+    if (activeGoals.length) {
+      lines.push(`Metas ativas (${activeGoals.length}):`);
+      activeGoals.slice(0, 3).forEach((g) => lines.push(`${g.title} (${g.progress || 0}%)`));
+    }
+    const openTasks = store.state.tasks.filter((t) => !t.done);
+    if (openTasks.length) {
+      lines.push(`Tarefas abertas (${openTasks.length}):`);
+      openTasks.slice(0, 3).forEach((t) => lines.push(t.text));
+    }
+    const pendingApprovals = store.state.approvals.filter((a) => a.status === "pendente");
+    if (pendingApprovals.length) lines.push(`Aprovações pendentes: ${pendingApprovals.length}.`);
+    const openIdeas = store.state.ideas.filter((i) => i.status === "nova");
+    if (openIdeas.length) lines.push(`Ideias novas: ${openIdeas.length}.`);
+    if (lines.length === 0) lines.push("Nada novo por aqui. Bom trabalho.");
+    return lines;
+  }
+
+  async function runBrief({ reason = "manual", now = new Date() } = {}) {
+    try {
+      if (reason === "agenda") {
+        if (inQuietHours(now, cfg.proactivity.quietHours)) {
+          logActivity("brief", "Brief adiado: horário de silêncio");
+          broadcastState();
+          return { delivered: false, skipped: "quiet" };
+        }
+        const dateKey = localDateKey(now);
+        const cap = effectiveProactivity(cfg.proactivity.level, cfg.proactivity.dailyCap);
+        if (store.interruptionsToday(dateKey) >= cap) {
+          logActivity("brief", "Brief adiado: orçamento de interrupções do dia esgotado");
+          broadcastState();
+          return { delivered: false, skipped: "budget" };
+        }
+        store.noteInterruption(dateKey);
+      }
+      const lines = buildBriefLines(now);
+      const hour = now.getHours();
+      const greeting = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+      const title = `Brief das ${localTimeKey(now)}`;
+      const entry = store.addMessage("main", "assistant", `${greeting}. Resumo do dia:`, { card: { title, lines } });
+      logActivity("brief", `Brief entregue (${reason})`);
+      broadcast("brief_done", { delivered: true });
+      broadcastState();
+      return { delivered: true, lines, messageId: entry?.id || "" };
+    } catch (err) {
+      logActivity("brief_error", "Falha ao montar o brief: " + String(err?.message || err).slice(0, 120));
+      broadcastState();
+      return { delivered: false, skipped: "error", error: String(err?.message || err) };
+    }
+  }
+
+  // ---------- rotinas ----------
+
+  function routineContext() {
+    const parts = [];
+    const goals = store.state.goals.filter((g) => g.status === "ativa").slice(0, 5).map((g) => `${g.title} (${g.progress || 0}%)`);
+    if (goals.length) parts.push("Metas ativas: " + goals.join("; "));
+    const tasks = store.state.tasks.filter((t) => !t.done).slice(0, 5).map((t) => t.text);
+    if (tasks.length) parts.push("Tarefas abertas: " + tasks.join("; "));
+    const news = store.state.news.items.slice(0, 5).map((n) => n.title);
+    if (news.length) parts.push("Notícias recentes: " + news.join("; "));
+    const memory = store.readMemory().main.replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 800);
+    if (memory) parts.push("Memória: " + memory);
+    return parts.join("\n") || "Sem contexto registrado.";
+  }
+
+  let routineQueue = Promise.resolve();
+
+  function enqueueRoutine(routine, opts) {
+    routineQueue = routineQueue
+      .then(() => runRoutine(routine, opts))
+      .catch((err) => console.error("[opin-bot] rotina:", err?.message || err));
+    return routineQueue;
+  }
+
+  async function runRoutine(routine, { reason = "agenda" } = {}) {
+    if (overDailyBudget()) {
+      logActivity("budget", `Rotina "${routine.title}" adiada: teto diário de custo atingido`);
+      broadcastState();
+      return { ok: false, skipped: "budget" };
+    }
+    const target = { ...cfg.model.background };
+    const client = piFactory({
+      cwd: rootDir,
+      provider: target.provider,
+      model: target.model,
+      ephemeral: true,
+      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      timeoutMs: 120000
+    });
+    let result = null;
+    let error = "";
+    try {
+      if (client && typeof client.start === "function") await client.start();
+      result = await client.prompt(
+        [
+          `[Rotina: ${routine.title}]`,
+          routine.instruction || routine.title,
+          "",
+          "[Contexto atual]",
+          routineContext(),
+          "",
+          "Execute a rotina e devolva um resumo curto em português do Brasil."
+        ].join("\n")
+      );
+    } catch (err) {
+      error = String(err?.message || err).slice(0, 300);
+    } finally {
+      await stopPiInstance(client);
+    }
+    const text = String(result?.text || "").trim();
+    if (error || !text) {
+      recordModelUsage({ role: "routine", ...target, result, ok: false });
+      logActivity("routine_error", `Rotina "${routine.title}" falhou${error ? ": " + error.slice(0, 120) : ""}`);
+      broadcastState();
+      return { ok: false, error: error || "resposta vazia" };
+    }
+    recordModelUsage({ role: "routine", ...target, result, ok: true });
+    store.addMessage("main", "assistant", text);
+    logActivity("routine", `Rotina "${routine.title}" executada (${reason})`);
+    broadcastState();
+    return { ok: true, text };
+  }
+
+  // ---------- orquestrador de especialistas ----------
+
+  let orchestrateQueue = Promise.resolve();
+
+  function enqueueOrchestration(job) {
+    orchestrateQueue = orchestrateQueue
+      .then(() => executeOrchestration(job))
+      .catch((err) => console.error("[opin-bot] orquestração:", err?.message || err));
+    return orchestrateQueue;
+  }
+
+  async function executeOrchestration({ message, expertIds, conversationId }) {
+    const conv = store.getConversation(conversationId);
+    if (!conv) return;
+    setBot("trabalhando", "orquestrando especialistas");
+    try {
+      const experts = Array.isArray(expertIds) && expertIds.length
+        ? expertIds.map((id) => store.getExpert(id)).filter(Boolean)
+        : store.state.experts.slice(0, 3);
+      const list = experts.slice(0, 4);
+      if (!list.length) {
+        store.addMessage(conversationId, "assistant", "Nenhum especialista cadastrado para orquestrar.");
+        logActivity("orchestrator", "Orquestração sem especialistas cadastrados");
+        return;
+      }
+      const summaries = [];
+      for (const expert of list) {
+        const target = { ...cfg.model.chat };
+        const client = piFactory({
+          cwd: rootDir,
+          provider: target.provider,
+          model: target.model,
+          ephemeral: true,
+          extraArgs: [
+            "--system-prompt",
+            `${buildPersona(cfg)} Você está atuando como especialista ${expert.name}. ${expert.instructions}`,
+            "--no-tools",
+            "--no-extensions"
+          ],
+          timeoutMs: 120000
+        });
+        let text = "";
+        let ok = false;
+        try {
+          if (client && typeof client.start === "function") await client.start();
+          const res = await client.prompt(
+            ["[Pedido do usuário]", message, "", `Responda como ${expert.name}, de forma curta e útil.`].join("\n")
+          );
+          text = String(res?.text || "").trim();
+          ok = Boolean(text);
+          recordModelUsage({ role: "orchestrator", ...target, result: res, ok });
+        } catch (err) {
+          text = "falhou: " + String(err?.message || err).slice(0, 120);
+          recordModelUsage({ role: "orchestrator", ...target, ok: false });
+        } finally {
+          await stopPiInstance(client);
+        }
+        summaries.push({ expert: expert.name, text: text || "sem resposta" });
+      }
+      const synthTarget = { ...cfg.model.chat };
+      let synthesis = "";
+      const synthClient = piFactory({
+        cwd: rootDir,
+        provider: synthTarget.provider,
+        model: synthTarget.model,
+        ephemeral: true,
+        extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+        timeoutMs: 120000
+      });
+      try {
+        if (synthClient && typeof synthClient.start === "function") await synthClient.start();
+        const res = await synthClient.prompt(
+          [
+            "[Pedido do usuário]",
+            message,
+            "",
+            "[Respostas dos especialistas]",
+            ...summaries.map((item) => `${item.expert}: ${item.text}`),
+            "",
+            "Junte o que for útil numa resposta final curta e direta. Não cite os especialistas pelo nome."
+          ].join("\n")
+        );
+        synthesis = String(res?.text || "").trim();
+        recordModelUsage({ role: "orchestrator", ...synthTarget, result: res, ok: Boolean(synthesis) });
+      } catch {
+        synthesis = "";
+      } finally {
+        await stopPiInstance(synthClient);
+      }
+      const fallback = summaries.map((item) => `${item.expert}: ${item.text}`).join("\n\n");
+      const text = synthesis || fallback || "Não consegui orquestrar os especialistas agora.";
+      const artifact = store.addArtifact({
+        title: `Orquestração: ${message.slice(0, 50)}`,
+        kind: "relatorio",
+        content: `Pedido: ${message}\n\n${summaries.map((item) => `## ${item.expert}\n${item.text}`).join("\n\n")}\n\n## Resposta final\n${text}`,
+        conversationId
+      });
+      store.addMessage(conversationId, "assistant", text, {
+        card: {
+          title: "Orquestração de especialistas",
+          lines: summaries.map((item) => `${item.expert}: ${item.text.replace(/\s+/g, " ").slice(0, 180)}`)
+        },
+        artifactId: artifact.id
+      });
+      logActivity("orchestrator", `Orquestrou ${list.length} especialista${list.length === 1 ? "" : "s"}`);
+    } catch (err) {
+      const detail = String(err?.message || err).slice(0, 300);
+      logActivity("orchestrator_error", `Falha na orquestração: ${detail}`);
+      store.addMessage(conversationId, "assistant", "Não consegui concluir a orquestração agora.");
+    } finally {
+      setBot("ocioso", "");
+      broadcastState();
+    }
+  }
+
   // ---------- agendador ----------
+
   let schedulerTimer = null;
   const reminderLocks = new Set();
 
   async function tickScheduler(now = new Date()) {
     const dateKey = localDateKey(now);
     const timeKey = localTimeKey(now);
+    const dayOfWeek = now.getDay();
 
     if (cfg.news.enabled && cfg.news.at === timeKey && store.state.meta.lastNewsDate !== dateKey) {
       store.markNewsRun(dateKey);
       await refreshNews({ reason: "agenda" });
+    }
+
+    if (cfg.briefing.enabled && cfg.briefing.at === timeKey && store.state.meta.lastBriefDate !== dateKey) {
+      store.markBriefRun(dateKey);
+      await runBrief({ reason: "agenda", now });
+    }
+
+    for (const routine of store.state.routines) {
+      if (!routine.enabled || routine.at !== timeKey || routine.lastRunDate === dateKey) continue;
+      if (routine.days.length && !routine.days.includes(dayOfWeek)) continue;
+      store.markRoutineRun(routine.id, dateKey);
+      await enqueueRoutine(routine, { reason: "agenda" });
     }
 
     for (const reminder of store.state.reminders) {
@@ -412,6 +1027,7 @@ export function createApp(options = {}) {
   }
 
   // ---------- modelos do Pi ----------
+
   let modelsCache = null;
 
   function fallbackModelGroups() {
@@ -445,7 +1061,59 @@ export function createApp(options = {}) {
     return { groups: fallbackModelGroups(), error: modelsCache.error || "não foi possível listar os modelos do Pi" };
   }
 
+  // ---------- acesso remoto ----------
+
+  const authFailures = new Map();
+
+  function authBlocked(key) {
+    const record = authFailures.get(key);
+    if (!record) return false;
+    if (Date.now() - record.at > 60000) {
+      authFailures.delete(key);
+      return false;
+    }
+    return record.count >= 10;
+  }
+
+  function noteAuthFailure(key) {
+    const record = authFailures.get(key);
+    if (!record || Date.now() - record.at > 60000) authFailures.set(key, { at: Date.now(), count: 1 });
+    else record.count += 1;
+  }
+
+  function tokenMatches(candidate) {
+    if (!candidate || !cfg.remote.token) return false;
+    const a = crypto.createHash("sha256").update(String(candidate)).digest();
+    const b = crypto.createHash("sha256").update(cfg.remote.token).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function requestToken(req, url) {
+    const header = req.headers["x-opin-token"];
+    if (typeof header === "string" && header) return header;
+    const auth = req.headers.authorization;
+    if (typeof auth === "string" && /^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, "").trim();
+    const query = url.searchParams.get("token");
+    if (query) return query;
+    return "";
+  }
+
+  function checkRemoteAuth(req, res, url) {
+    const key = req.socket?.remoteAddress || "local";
+    if (authBlocked(key)) {
+      sendJson(res, 429, { error: "muitas tentativas; aguarde um minuto" });
+      return false;
+    }
+    if (!tokenMatches(requestToken(req, url))) {
+      noteAuthFailure(key);
+      sendJson(res, 401, { error: "acesso remoto exige token", remote: true });
+      return false;
+    }
+    return true;
+  }
+
   // ---------- HTTP ----------
+
   function serveStatic(res, pathname) {
     const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     const target = path.resolve(publicDir, rel);
@@ -472,7 +1140,8 @@ export function createApp(options = {}) {
       const method = req.method || "GET";
 
       if (pathname.startsWith("/api/")) {
-        return await handleApi(req, res, pathname, method);
+        if (cfg.remote.enabled && !checkRemoteAuth(req, res, url)) return;
+        return await handleApi(req, res, pathname, method, url);
       }
       if (method === "GET" && serveStatic(res, pathname)) return;
       sendJson(res, 404, { error: "não encontrado" });
@@ -484,7 +1153,13 @@ export function createApp(options = {}) {
     }
   });
 
-  async function handleApi(req, res, pathname, method) {
+  function invalid(message) {
+    const err = new Error(message);
+    err.status = 400;
+    return err;
+  }
+
+  async function handleApi(req, res, pathname, method, url) {
     if (method === "GET" && pathname === "/api/state") return sendJson(res, 200, snapshot());
 
     if (method === "GET" && pathname === "/api/models") {
@@ -514,6 +1189,73 @@ export function createApp(options = {}) {
       return;
     }
 
+    if (method === "GET" && pathname === "/api/activity") {
+      return sendJson(res, 200, { activity: store.state.activity.slice().reverse() });
+    }
+
+    if (method === "GET" && pathname === "/api/usage") {
+      const today = store.todayUsage();
+      return sendJson(res, 200, {
+        today,
+        recent: store.state.usage.slice(-50).reverse(),
+        capUsd: cfg.model.dailyCapUsd,
+        remainingUsd: remainingBudget(today, cfg.model.dailyCapUsd)
+      });
+    }
+
+    if (method === "GET" && pathname === "/api/audit") {
+      return sendJson(res, 200, { audit: store.state.audit });
+    }
+
+    if (method === "GET" && pathname === "/api/permissions") {
+      return sendJson(res, 200, {
+        sandbox: effectiveSandbox(cfg.sandbox),
+        tools: false,
+        browser: false,
+        fileWrite: "memory-only",
+        allowPrivateHosts: false,
+        remote: { enabled: cfg.remote.enabled }
+      });
+    }
+
+    if (method === "POST" && pathname === "/api/approvals") {
+      const body = await readBody(req);
+      const result = proposeApproval({ kind: body.kind, label: body.label, payload: body.payload });
+      return sendJson(res, 201, result);
+    }
+
+    let m = /^\/api\/approvals\/([^/]+)$/.exec(pathname);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      const approval = decideApproval(m[1], {
+        decision: body.decision,
+        remember: body.remember === true || body.remember === "always" || body.remember === "never" ? body.remember : false,
+        note: typeof body.note === "string" ? body.note : ""
+      });
+      return sendJson(res, 200, approval);
+    }
+
+    if (method === "POST" && pathname === "/api/rules") {
+      const body = await readBody(req);
+      const rule = store.addRule({
+        kind: body.kind,
+        pattern: body.pattern,
+        decision: body.decision
+      });
+      if (!rule) return sendJson(res, 400, { error: "regra inválida" });
+      store.addAudit("usuário", "criou regra permanente", `${rule.kind}:${rule.pattern || "*"}`, rule.decision === "allow" ? "permitir" : "negar");
+      broadcastState();
+      return sendJson(res, 201, rule);
+    }
+
+    m = /^\/api\/rules\/([^/]+)$/.exec(pathname);
+    if (m && method === "DELETE") {
+      if (!store.deleteRule(m[1])) return sendJson(res, 404, { error: "regra não encontrada" });
+      store.addAudit("usuário", "removeu regra permanente", m[1], "");
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (method === "POST" && pathname === "/api/chat") {
       const body = await readBody(req);
       const message = String(body.message || "").trim();
@@ -529,6 +1271,24 @@ export function createApp(options = {}) {
       return;
     }
 
+    if (method === "POST" && pathname === "/api/orchestrate") {
+      const body = await readBody(req);
+      const message = String(body.message || "").trim();
+      if (!message) return sendJson(res, 400, { error: "mensagem vazia" });
+      const conversationId = String(body.conversationId || "main");
+      const conv = store.getConversation(conversationId);
+      if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
+      store.addMessage(conversationId, "user", message);
+      broadcastState();
+      sendJson(res, 200, { accepted: true, conversationId });
+      enqueueOrchestration({
+        message,
+        expertIds: Array.isArray(body.expertIds) ? body.expertIds.map(String) : [],
+        conversationId
+      });
+      return;
+    }
+
     if (method === "POST" && pathname === "/api/conversations") {
       const body = await readBody(req);
       const conv = store.createConversation(typeof body.title === "string" ? body.title : "");
@@ -537,14 +1297,26 @@ export function createApp(options = {}) {
       return sendJson(res, 201, conv);
     }
 
-    let m = /^\/api\/conversations\/([^/]+)$/.exec(pathname);
+    m = /^\/api\/conversations\/([^/]+)$/.exec(pathname);
     if (m && method === "PATCH") {
       const body = await readBody(req);
-      if (m[1] === "main") return sendJson(res, 400, { error: "a conversa principal não pode ser renomeada" });
-      const conv = store.renameConversation(m[1], typeof body.title === "string" ? body.title : "");
+      const conv = store.getConversation(m[1]);
       if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
+      if (typeof body.title === "string" && m[1] === "main") {
+        return sendJson(res, 400, { error: "a conversa principal não pode ser renomeada" });
+      }
+      const previousExpert = conv.expertId;
+      const updated = store.updateConversation(m[1], {
+        title: body.title,
+        status: body.status,
+        goal: body.goal,
+        nextStep: body.nextStep,
+        expertId: body.expertId
+      });
+      if (!updated) return sendJson(res, 400, { error: "atualização inválida" });
+      if (updated.expertId !== previousExpert) resetPi();
       broadcastState();
-      return sendJson(res, 200, conv);
+      return sendJson(res, 200, updated);
     }
     if (m && method === "DELETE") {
       if (m[1] === "main") return sendJson(res, 400, { error: "a conversa principal não pode ser excluída" });
@@ -558,7 +1330,39 @@ export function createApp(options = {}) {
 
     if (method === "POST" && pathname === "/api/memory") {
       const body = await readBody(req);
-      const memory = store.writeMemory({ main: typeof body.main === "string" ? body.main : undefined, temp: typeof body.temp === "string" ? body.temp : undefined });
+      const memory = store.writeMemory({
+        main: typeof body.main === "string" ? body.main : undefined,
+        temp: typeof body.temp === "string" ? body.temp : undefined,
+        reason: typeof body.reason === "string" ? body.reason : "edição manual"
+      });
+      broadcastState();
+      return sendJson(res, 200, { ok: true, memory });
+    }
+
+    if (method === "POST" && pathname === "/api/memory/forget") {
+      const body = await readBody(req);
+      const term = String(body.term || "").trim();
+      if (!term) return sendJson(res, 400, { error: "termo obrigatório" });
+      const result = store.forgetMemory(term);
+      if (result.removed > 0) {
+        logActivity("memory", `Memória: ${result.removed} linha${result.removed === 1 ? "" : "s"} removida${result.removed === 1 ? "" : "s"} por esquecer "${term.slice(0, 50)}"`);
+        store.addAudit("usuário", "esqueceu na memória", term.slice(0, 120), `${result.removed} linha(s) removida(s)`);
+      }
+      broadcastState();
+      return sendJson(res, 200, { ok: true, removed: result.removed, memory: result.memory });
+    }
+
+    if (method === "GET" && pathname === "/api/memory/search") {
+      const q = url?.searchParams.get("q") || "";
+      return sendJson(res, 200, store.searchMemory(q));
+    }
+
+    m = /^\/api\/memory\/restore\/([^/]+)$/.exec(pathname);
+    if (m && method === "POST") {
+      const memory = store.restoreMemoryHistory(m[1]);
+      if (!memory) return sendJson(res, 404, { error: "versão não encontrada" });
+      logActivity("memory", "Memória restaurada para uma versão anterior");
+      store.addAudit("usuário", "restaurou versão da memória", m[1], "");
       broadcastState();
       return sendJson(res, 200, { ok: true, memory });
     }
@@ -596,10 +1400,215 @@ export function createApp(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (method === "POST" && pathname === "/api/feeds") {
+      const body = await readBody(req);
+      const feed = store.addFeed({
+        name: typeof body.name === "string" ? body.name : "",
+        url: typeof body.url === "string" ? body.url : ""
+      });
+      logActivity("feed", `Feed adicionado: ${feed.name}`);
+      broadcastState();
+      return sendJson(res, 201, feed);
+    }
+
+    m = /^\/api\/feeds\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      const feed = store.updateFeed(m[1], { name: body.name, enabled: body.enabled });
+      if (!feed) return sendJson(res, 404, { error: "feed não encontrado" });
+      broadcastState();
+      return sendJson(res, 200, feed);
+    }
+    if (m && method === "DELETE") {
+      if (!store.deleteFeed(m[1])) return sendJson(res, 404, { error: "feed não encontrado" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const newsItem = /^\/api\/news\/item\/([^/]+)$/.exec(pathname);
+    if (newsItem && method === "POST") {
+      const body = await readBody(req);
+      const result = store.curateNewsItem(newsItem[1], body.action);
+      if (!result) return sendJson(res, 400, { error: "item ou ação inválida" });
+      broadcastState();
+      return sendJson(res, 200, result);
+    }
+
+    if (method === "POST" && pathname === "/api/tasks") {
+      const body = await readBody(req);
+      const text = String(body.text || "").trim();
+      if (!text) return sendJson(res, 400, { error: "texto obrigatório" });
+      const task = store.addTask({
+        text,
+        conversationId: typeof body.conversationId === "string" ? body.conversationId : "",
+        goalId: typeof body.goalId === "string" ? body.goalId : ""
+      });
+      logActivity("task", `Nova tarefa: ${task.text.slice(0, 60)}`);
+      broadcastState();
+      return sendJson(res, 201, task);
+    }
+
+    m = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      const task = store.updateTask(m[1], { done: body.done, text: body.text });
+      if (!task) return sendJson(res, 404, { error: "tarefa não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, task);
+    }
+    if (m && method === "DELETE") {
+      if (!store.deleteTask(m[1])) return sendJson(res, 404, { error: "tarefa não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/research") {
+      const body = await readBody(req);
+      const query = String(body.query || "").trim();
+      if (!query) return sendJson(res, 400, { error: "consulta obrigatória" });
+      if (!effectiveSandbox(cfg.sandbox).researchEnabled) {
+        return sendJson(res, 403, { error: "pesquisa desativada nas permissões" });
+      }
+      const job = store.addResearch({ query, conversationId: body.conversationId || "main" });
+      logActivity("research", `Pesquisa iniciada: ${job.query}`.slice(0, 140));
+      broadcastState();
+      sendJson(res, 202, { accepted: true, research: job });
+      enqueueResearch(job);
+      return;
+    }
+
+    m = /^\/api\/research\/([^/]+)$/.exec(pathname);
+    if (m && method === "DELETE") {
+      if (!store.deleteResearch(m[1])) return sendJson(res, 404, { error: "pesquisa não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/routines") {
+      const body = await readBody(req);
+      const routine = store.addRoutine({
+        title: typeof body.title === "string" ? body.title : "",
+        instruction: typeof body.instruction === "string" ? body.instruction : "",
+        at: typeof body.at === "string" ? body.at : "09:00",
+        days: Array.isArray(body.days) ? body.days : [],
+        enabled: body.enabled !== false
+      });
+      if (!routine) return sendJson(res, 400, { error: "título obrigatório" });
+      logActivity("routine", `Nova rotina: ${routine.title}`);
+      broadcastState();
+      return sendJson(res, 201, routine);
+    }
+
+    m = /^\/api\/routines\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      const routine = store.updateRoutine(m[1], {
+        title: body.title,
+        instruction: body.instruction,
+        at: body.at,
+        days: body.days,
+        enabled: body.enabled
+      });
+      if (!routine) return sendJson(res, 404, { error: "rotina não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, routine);
+    }
+    if (m && method === "DELETE") {
+      if (!store.deleteRoutine(m[1])) return sendJson(res, 404, { error: "rotina não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    m = /^\/api\/routines\/([^/]+)\/run$/.exec(pathname);
+    if (m && method === "POST") {
+      const routine = store.state.routines.find((item) => item.id === m[1]);
+      if (!routine) return sendJson(res, 404, { error: "rotina não encontrada" });
+      broadcastState();
+      sendJson(res, 202, { accepted: true });
+      enqueueRoutine(routine, { reason: "manual" });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/experts") {
+      const body = await readBody(req);
+      const expert = store.addExpert({
+        name: typeof body.name === "string" ? body.name : "",
+        instructions: typeof body.instructions === "string" ? body.instructions : ""
+      });
+      if (!expert) return sendJson(res, 400, { error: "nome obrigatório" });
+      logActivity("expert", `Novo especialista: ${expert.name}`);
+      broadcastState();
+      return sendJson(res, 201, expert);
+    }
+
+    m = /^\/api\/experts\/([^/]+)$/.exec(pathname);
+    if (m && method === "PATCH") {
+      const body = await readBody(req);
+      const expert = store.updateExpert(m[1], { name: body.name, instructions: body.instructions });
+      if (!expert) return sendJson(res, 404, { error: "especialista não encontrado" });
+      resetPi();
+      broadcastState();
+      return sendJson(res, 200, expert);
+    }
+    if (m && method === "DELETE") {
+      if (!store.deleteExpert(m[1])) return sendJson(res, 404, { error: "especialista não encontrado" });
+      resetPi();
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/artifacts") {
+      const body = await readBody(req);
+      const content = typeof body.content === "string" ? body.content : "";
+      if (!content.trim()) return sendJson(res, 400, { error: "conteúdo obrigatório" });
+      const artifact = store.addArtifact({
+        title: typeof body.title === "string" ? body.title : "",
+        kind: typeof body.kind === "string" ? body.kind : "nota",
+        content,
+        conversationId: typeof body.conversationId === "string" ? body.conversationId : ""
+      });
+      logActivity("artifact", `Artefato salvo: ${artifact.title}`);
+      broadcastState();
+      return sendJson(res, 201, artifact);
+    }
+
+    m = /^\/api\/artifacts\/([^/]+)$/.exec(pathname);
+    if (m && method === "GET") {
+      const artifact = store.getArtifact(m[1]);
+      if (!artifact) return sendJson(res, 404, { error: "artefato não encontrado" });
+      res.writeHead(200, {
+        "content-type": "text/markdown; charset=utf-8",
+        "content-disposition": `inline; filename="${artifact.id}.md"`,
+        "cache-control": "no-store"
+      });
+      return res.end(artifact.content);
+    }
+    if (m && method === "DELETE") {
+      if (!store.deleteArtifact(m[1])) return sendJson(res, 404, { error: "artefato não encontrado" });
+      broadcastState();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/briefing/run") {
+      const result = await runBrief({ reason: "manual", now: new Date() });
+      return sendJson(res, 200, result);
+    }
+
+    if (method === "POST" && pathname === "/api/remote/rotate") {
+      cfg = saveConfig(configPath, { ...cfg, remote: { ...cfg.remote, token: generateRemoteToken() } });
+      store.addAudit("usuário", "gerou novo token de acesso remoto", "remote", "");
+      broadcastState();
+      return sendJson(res, 200, { ok: true, token: cfg.remote.token, remote: cfg.remote });
+    }
+
     if (method === "POST" && pathname === "/api/goals") {
       const body = await readBody(req);
       if (!String(body.title || "").trim()) return sendJson(res, 400, { error: "título obrigatório" });
-      const goal = store.addGoal(body);
+      const goal = store.addGoal({
+        title: body.title,
+        detail: body.detail,
+        conversationId: typeof body.conversationId === "string" ? body.conversationId : ""
+      });
       logActivity("goal", `Nova meta: ${goal.title}`);
       broadcastState();
       return sendJson(res, 201, goal);
@@ -623,7 +1632,7 @@ export function createApp(options = {}) {
     if (method === "POST" && pathname === "/api/ideas") {
       const body = await readBody(req);
       if (!String(body.text || "").trim()) return sendJson(res, 400, { error: "texto obrigatório" });
-      const idea = store.addIdea(body.text);
+      const idea = store.addIdea(body.text, typeof body.conversationId === "string" ? body.conversationId : "");
       logActivity("idea", "Nova ideia registrada");
       broadcastState();
       return sendJson(res, 201, idea);
@@ -669,9 +1678,11 @@ export function createApp(options = {}) {
 
     if (method === "POST" && pathname === "/api/config") {
       const body = await readBody(req);
-      const previousChat = JSON.stringify(cfg.model.chat);
+      const previous = cfg;
       cfg = saveConfig(configPath, deepMerge(cfg, body));
-      if (JSON.stringify(cfg.model.chat) !== previousChat) resetPi();
+      const chatChanged = JSON.stringify(cfg.model.chat) !== JSON.stringify(previous.model.chat);
+      const personaChanged = JSON.stringify(cfg.persona) !== JSON.stringify(previous.persona);
+      if (chatChanged || personaChanged) resetPi();
       broadcastState();
       return sendJson(res, 200, { ok: true, config: cfg });
     }
@@ -718,15 +1729,22 @@ export function createApp(options = {}) {
     close,
     tickScheduler,
     refreshNews,
+    runBrief,
     enqueueChat,
+    enqueueResearch,
+    enqueueRoutine,
+    enqueueOrchestration,
     waitForMemory: () => memoryQueue,
+    waitForResearch: () => researchQueue,
+    waitForRoutine: () => routineQueue,
+    waitForOrchestration: () => orchestrateQueue,
     async waitForIdle() {
-      await chatQueue;
       for (;;) {
-        const pending = memoryQueue;
-        await pending;
+        const queues = [chatQueue, routineQueue, researchQueue, orchestrateQueue, memoryQueue];
+        await Promise.all(queues);
         await new Promise((resolve) => setImmediate(resolve));
-        if (pending === memoryQueue) break;
+        const after = [chatQueue, routineQueue, researchQueue, orchestrateQueue, memoryQueue];
+        if (queues.every((q, i) => q === after[i])) break;
       }
     }
   };
