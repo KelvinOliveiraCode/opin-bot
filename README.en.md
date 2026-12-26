@@ -81,7 +81,7 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 
 1. `server.host` is always `127.0.0.1`; `server.port` defaults to `4780`.
 2. `model.chat` and `model.background` use `provider` and `model` from the Pi catalog.
-3. `model.fallbacks` lists fallback models in attempt order; `model.prices` stores input and output price per million tokens per `provider/model`; `model.dailyCapUsd` is the daily cap, `0` disables it.
+3. `model.fallbacks` lists fallback models in attempt order; `model.prices` stores input and output price per million tokens per `provider/model`; `model.dailyCapUsd` is the optional daily cap, default `0` (disabled).
 4. `persona.name`, `persona.language`, `persona.tone` and `persona.guidelines` build the system prompt.
 5. `news.prompt`, `news.interests`, `news.at`, `news.enabled` and `news.limit` control the daily news collection.
 6. `briefing.enabled` and `briefing.at` control the daily brief; `proactivity.level`, `proactivity.quietHours` and `proactivity.dailyCap` control interruption level, quiet hours and the brief cap.
@@ -97,13 +97,13 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-That is 112 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 113 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-The full suite is `node --test`, 116 tests when the provider is available.
+The full suite is `node --test`, 117 tests when the provider is available.
 
 ## Structure
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createApp } from "../server.mjs";
-import { deepMerge } from "../lib/config.mjs";
+import { clampConfig, deepMerge, DEFAULT_CONFIG } from "../lib/config.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -600,4 +600,10 @@ test("artefatos: criar, ler como markdown, listar no snapshot e excluir", async 
     await app.close();
     fs.rmSync(setup.dir, { recursive: true, force: true });
   }
+});
+
+test("teto diario de custo e opcional e vem desligado por padrao", () => {
+  assert.equal(DEFAULT_CONFIG.model.dailyCapUsd, 0);
+  assert.equal(clampConfig({}).model.dailyCapUsd, 0);
+  assert.equal(clampConfig({ model: { dailyCapUsd: 1 } }).model.dailyCapUsd, 1);
 });

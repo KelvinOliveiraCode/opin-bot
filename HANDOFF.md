@@ -27,13 +27,13 @@ node server.mjs
 cd "$env:USERPROFILE\Desktop\OPIN BOT"
 node server.mjs
 
-# Suíte rápida, sem o teste real do Pi (112 testes)
+# Suíte rápida, sem o teste real do Pi (113 testes)
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 
 # Teste real do Pi, leva cerca de dois minutos e depende de rede e provider (4 testes)
 node --test test/pi.test.mjs
 
-# Suíte completa (116 testes com provider disponível)
+# Suíte completa (117 testes com provider disponível)
 node --test
 
 # Início automático, watchdog e launcher
@@ -88,11 +88,17 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 11. `lib/goals.mjs`: prompt, parse e decisão do laço de metas.
 12. `public/`: interface sem build, com `index.html`, `app.js` e `styles.css`.
 13. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-14. `test/`: 112 testes rápidos e 4 testes reais do Pi.
+14. `test/`: 113 testes rápidos e 4 testes reais do Pi.
+
+## Decisões desta rodada
+
+1. Teto diário de custo ficou opcional e desligado por padrão (`model.dailyCapUsd` = 0 em `lib/config.mjs`). Para ligar, basta preencher um valor > 0 em Configurações, Custo, ou no `config.json`.
+2. Watchdog registrado na cópia do Desktop como tarefa agendada "OPINBOT Watchdog": roda no logon e a cada 5 minutos, checa `GET http://127.0.0.1:4780/api/state` e, se não responder 200, sobe `node server.mjs` escondido com o diretório da cópia do Desktop. Grava tentativas em `data\watchdog.log`, não duplica instância e não precisa de admin. Remover com `scripts\uninstall-watchdog.ps1`.
+3. O evento SSE `state` agora leva a pesquisa leve (só contagens de fontes e itens), não os trechos de página. `GET /api/state` continua com a pesquisa completa.
 
 ## Estado de verificação
 
-1. Suíte rápida: 112 testes, 112 passando, 0 falhando (actions 17, browser 11, features 12, goals 19, news 4, research 23, router 13, server 12, sse 1, sem o teste real do Pi).
+1. Suíte rápida: 113 testes, 113 passando, 0 falhando (actions 17, browser 11, features 13, goals 19, news 4, research 23, router 13, server 12, sse 1, sem o teste real do Pi).
 2. Teste real do Pi: 4 testes, passando na última rodada completa, cerca de 132 segundos.
 3. Smoke em cópia limpa (`opin-clean`, sem `.git`, `data` e `config.json`): `scripts\setup.ps1` detectou Node v24.13.0 e Pi e gerou `config.json` com os padrões.
 4. Sintaxe de `server.mjs` e `public/app.js` verificada com `node --check`.
@@ -101,17 +107,14 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 
 ## O que falta
 
-1. O watchdog não foi registrado. `scripts/install-watchdog.ps1` existe e foi escrito para rodar sem admin; falta decidir se o usuário quer a tarefa agendada ativa.
-2. O teto diário de custo segue em US$ 1 por dia, o que bloqueia a autonomia plena (metas, rotinas e memória de fundo param quando o teto estoura). Decisão do usuário pendente.
-3. O relay de navegador não vem no repositório e não está conectado. Sem ele, as ações de navegador falham de forma explícita.
-4. O snapshot ainda envia a pesquisa completa em cada evento SSE. Só pesa com muitas pesquisas acumuladas.
-5. O drawer e o login têm papel de diálogo e foco inicial, mas não têm foco preso completo.
-6. Metas antigas ainda falham em silêncio ao atualizar ou excluir. Comportamento anterior.
-7. A revisão automática grava `main` e `temp`, sem promover o temporário ao principal; a curadoria é manual.
-8. Excluir uma conversa paralela apaga o histórico no bot, mas não remove a sessão do Pi em `~\.pi\agent\sessions`.
-9. Os sites cadastrados à mão entram como sugestão de aprovação na pesquisa; a busca ainda não usa a lista inteira como fonte.
-10. Gmail, redes sociais, Telegram e compras não estão conectados.
-11. Textos do Evolith prontos no perfil, não publicados; publicação é decisão do usuário.
+1. O relay de navegador não vem no repositório e não está conectado. Sem ele, as ações de navegador falham de forma explícita.
+2. O drawer e o login têm papel de diálogo e foco inicial, mas não têm foco preso completo.
+3. Metas antigas ainda falham em silêncio ao atualizar ou excluir. Comportamento anterior.
+4. A revisão automática grava `main` e `temp`, sem promover o temporário ao principal; a curadoria é manual.
+5. Excluir uma conversa paralela apaga o histórico no bot, mas não remove a sessão do Pi em `~\.pi\agent\sessions`.
+6. Os sites cadastrados à mão entram como sugestão de aprovação na pesquisa; a busca ainda não usa a lista inteira como fonte.
+7. Gmail, redes sociais, Telegram e compras não estão conectados.
+8. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
 
 ## Armadilhas
 

@@ -256,8 +256,22 @@ export function createApp(options = {}) {
     }
   }
 
+  // No SSE a pesquisa vai leve: o cliente só usa contagens, não os trechos das páginas.
+  function sseSnapshot() {
+    const full = snapshot();
+    full.research = (full.research || []).map((job) => {
+      const { items, pages, queries, sources, ...rest } = job;
+      return {
+        ...rest,
+        sourceCount: Array.isArray(sources) ? sources.length : 0,
+        itemCount: Array.isArray(items) ? items.length : 0
+      };
+    });
+    return full;
+  }
+
   function broadcastState() {
-    broadcast("state", snapshot());
+    broadcast("state", sseSnapshot());
   }
 
   function setBot(status, activity) {

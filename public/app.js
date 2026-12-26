@@ -1703,7 +1703,9 @@ function renderResearch() {
     head.appendChild(el("span", null, job.query || "(sem consulta)"));
     head.appendChild(el("span", "goal-pct", researchStatusLabel(job.status)));
     li.appendChild(head);
-    li.appendChild(el("p", "news-meta", formatDate(job.createdAt) + (job.sources && job.sources.length ? " · " + job.sources.length + " fonte(s)" : "") + (job.items && job.items.length ? " · " + job.items.length + " item(ns)" : "")));
+    var sourceCount = typeof job.sourceCount === "number" ? job.sourceCount : (job.sources ? job.sources.length : 0);
+    var itemCount = typeof job.itemCount === "number" ? job.itemCount : (job.items ? job.items.length : 0);
+    li.appendChild(el("p", "news-meta", formatDate(job.createdAt) + (sourceCount ? " · " + sourceCount + " fonte(s)" : "") + (itemCount ? " · " + itemCount + " item(ns)" : "")));
     if (job.error) li.appendChild(el("p", "goal-detail", job.error));
     if (job.summary) li.appendChild(el("pre", "research-summary", job.summary));
     var actions = el("div", "goal-actions");

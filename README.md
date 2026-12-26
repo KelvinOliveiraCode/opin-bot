@@ -81,7 +81,7 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 
 1. `server.host` é sempre `127.0.0.1`; `server.port` padrão `4780`.
 2. `model.chat` e `model.background` usam `provider` e `model` do catálogo do Pi.
-3. `model.fallbacks` lista os modelos de reserva na ordem de tentativa; `model.prices` guarda o preço por milhão de tokens de entrada e saída por `provider/model`; `model.dailyCapUsd` é o teto diário, e `0` desliga.
+3. `model.fallbacks` lista os modelos de reserva na ordem de tentativa; `model.prices` guarda o preço por milhão de tokens de entrada e saída por `provider/model`; `model.dailyCapUsd` é o teto diário opcional, com padrão `0` (desligado).
 4. `persona.name`, `persona.language`, `persona.tone` e `persona.guidelines` montam o system prompt.
 5. `news.prompt`, `news.interests`, `news.at`, `news.enabled` e `news.limit` controlam a coleta diária.
 6. `briefing.enabled` e `briefing.at` controlam o brief diário; `proactivity.level`, `proactivity.quietHours` e `proactivity.dailyCap` controlam o nível de interrupção, o silêncio e o limite de briefs.
@@ -97,13 +97,13 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-São 112 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 113 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 116 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 117 testes quando o provider está disponível.
 
 ## Estrutura
 
