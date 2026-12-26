@@ -46,6 +46,17 @@ function Test-ServerUp([int]$port) {
     $code = [int]$response.StatusCode
     $response.Close()
     return ($code -eq 200)
+  } catch [System.Net.WebException] {
+    # 401 ou 403 significam servidor no ar (acesso remoto ativo): nao subir outra instancia.
+    if ($_.Exception.Response) {
+      try {
+        $code = [int]$_.Exception.Response.StatusCode
+        return ($code -eq 401 -or $code -eq 403)
+      } catch {
+        return $false
+      }
+    }
+    return $false
   } catch {
     return $false
   }
