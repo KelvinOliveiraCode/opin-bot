@@ -762,7 +762,7 @@ function deleteConversation(id, title) {
 function curateNews(id, action) {
   postJSON("/api/news/item/" + encodeURIComponent(id), { action: action })
     .then(function () { return refreshState(); })
-    .catch(function () {});
+    .catch(function () { setFeedback(byId("news-feedback"), "Falha ao atualizar a notícia", true); });
 }
 
 function renderNews() {
