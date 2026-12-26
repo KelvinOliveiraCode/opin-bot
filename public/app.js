@@ -18,6 +18,8 @@ var themeShiftTimer = null;
 var remoteToken = "";
 var eventSource = null;
 var costFormDirty = false;
+var liveReasoning = {};
+var dockOpen = true;
 
 var lightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
@@ -250,6 +252,7 @@ function switchView(name) {
     nearBottom = true;
     scrollChatToBottom();
   }
+  syncDockLayout();
 }
 
 function switchSettingsTab(name) {
@@ -436,6 +439,7 @@ function renderChat() {
       return;
     }
     var row = el("div", "msg assistant" + (fresh ? " enter" : ""));
+    if (m.reasoning) row.appendChild(reasoningBlock(m.reasoning));
     row.appendChild(el("div", "bubble assistant", m.text));
     if (m.card) row.appendChild(renderCard(m.card, m));
     var actions = el("div", "msg-actions");
@@ -473,16 +477,37 @@ function renderChat() {
 
   if (pendingItem) {
     var prow = el("div", "msg assistant");
+    if (pendingItem.reasoning) prow.appendChild(liveReasoningBlock(pendingItem.reasoning));
     var pbubble = el("div", "bubble assistant");
     pbubble.textContent = pendingItem.text || "";
     if (!pendingItem.text) pbubble.classList.add("pending");
     prow.appendChild(pbubble);
     log.appendChild(prow);
     pendingItem.bubble = pbubble;
+    pendingItem.reasonBox = prow.querySelector(".reasoning");
   }
 
   chatRenderState = { convId: activeConversationId, keys: keys };
   if (nearBottom) scrollChatToBottom();
+}
+
+function reasoningBlock(text) {
+  var details = el("details", "reasoning");
+  details.appendChild(el("summary", null, "Raciocínio"));
+  var body = el("div", "reasoning-body", text);
+  details.appendChild(body);
+  return details;
+}
+
+function liveReasoningBlock(text) {
+  var box = el("div", "reasoning reasoning-live");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Raciocínio em andamento");
+  box.appendChild(el("p", "reasoning-label", "Raciocínio"));
+  var body = el("div", "reasoning-body", text);
+  body.setAttribute("aria-live", "polite");
+  box.appendChild(body);
+  return box;
 }
 
 function messageActionButton(label, fn) {
@@ -627,14 +652,30 @@ function onChatDelta(data) {
   if (nearBottom) scrollChatToBottom();
 }
 
+function onChatReasoning(data) {
+  if (!data) return;
+  var convId = data.conversationId || "main";
+  var text = data.text || "";
+  if (!pending[convId]) pending[convId] = { text: "", at: Date.now() };
+  pending[convId].reasoning = (pending[convId].reasoning || "") + text;
+  if (convId !== activeConversationId) return;
+  if (activeView !== "conversa") return;
+  var item = pending[convId];
+  if (item.reasonBox && item.reasonBox.parentNode) {
+    var body = item.reasonBox.querySelector(".reasoning-body");
+    if (body) body.textContent = item.reasoning;
+  } else {
+    renderChat();
+  }
+  if (nearBottom) scrollChatToBottom();
+}
+
 function onChatDone(data) {
   var convId = (data && data.conversationId) || "main";
   delete pending[convId];
   if (convId === activeConversationId) renderChat();
   refreshState();
-}
-
-function openConversation(id) {
+}function openConversation(id) {
   activeConversationId = id && id !== "main" ? id : "main";
   nearBottom = true;
   closeDrawer();
@@ -643,6 +684,182 @@ function openConversation(id) {
   renderHandoff();
   var input = byId("chat-input");
   if (activeView === "conversa" && input) input.focus();
+}
+
+// ---------- perguntas ----------
+
+function renderQuestions() {
+  var stack = byId("question-stack");
+  if (!stack) return;
+  stack.textContent = "";
+  if (!state) return;
+  var list = (state.questions || []).filter(function (q) {
+    return q && q.status === "aberta" && (q.conversationId || "main") === activeConversationId;
+  });
+  if (!list.length) {
+    stack.hidden = true;
+    return;
+  }
+  stack.hidden = false;
+  list.forEach(function (q) { stack.appendChild(questionCard(q)); });
+}
+
+function questionCard(q) {
+  var card = el("div", "question-card");
+  card.appendChild(el("p", "question-text", q.text || "Pergunta"));
+  var fb = el("p", "feedback question-feedback");
+  fb.setAttribute("role", "status");
+  fb.setAttribute("aria-live", "polite");
+  var busy = false;
+
+  function answer(body) {
+    if (busy) return;
+    busy = true;
+    postJSON("/api/questions/" + encodeURIComponent(q.id) + "/answer", body)
+      .then(function () { return refreshState(); })
+      .catch(function (err) {
+        busy = false;
+        setFeedback(fb, err && err.message ? err.message : "Falha ao responder", true);
+      });
+  }
+
+  var options = q.options || [];
+  if (options.length) {
+    var row = el("div", "question-options");
+    options.forEach(function (opt) {
+      var b = el("button", "btn question-choice", opt.label || opt.id);
+      b.type = "button";
+      b.addEventListener("click", function () { answer({ choice: opt.id, text: "" }); });
+      row.appendChild(b);
+    });
+    card.appendChild(row);
+  }
+
+  if (q.allowFreeText) {
+    var field = el("div", "question-free");
+    var label = el("label", "sr-only", "Resposta em texto");
+    var areaId = "question-text-" + q.id;
+    label.setAttribute("for", areaId);
+    var area = el("textarea");
+    area.id = areaId;
+    area.rows = 2;
+    area.placeholder = "Escreva a resposta";
+    field.appendChild(label);
+    field.appendChild(area);
+    var send = el("button", "btn primary question-send", "Enviar resposta");
+    send.type = "button";
+    send.addEventListener("click", function () {
+      var text = String(area.value || "").trim();
+      if (!text) {
+        setFeedback(fb, "Escreva a resposta antes de enviar", true);
+        area.focus();
+        return;
+      }
+      answer({ choice: null, text: text });
+    });
+    field.appendChild(send);
+    card.appendChild(field);
+  }
+
+  card.appendChild(fb);
+  return card;
+}
+
+// ---------- painel de trabalho ----------
+
+function dockGoalItem(goal) {
+  var li = el("li", "dock-item");
+  var head = el("div", "dock-item-head");
+  head.appendChild(el("span", "dock-item-title", goal.title || "(sem título)"));
+  head.appendChild(el("span", "dock-pct", Math.max(0, Math.min(100, goal.progress || 0)) + "%"));
+  li.appendChild(head);
+  var bar = el("div", "progress");
+  var fill = el("span");
+  fill.style.width = Math.max(0, Math.min(100, goal.progress || 0)) + "%";
+  bar.appendChild(fill);
+  li.appendChild(bar);
+  return li;
+}
+
+function dockTaskItem(task) {
+  var li = el("li", "dock-item");
+  var label = el("label", "check task-check dock-check");
+  var box = el("input");
+  box.type = "checkbox";
+  box.checked = !!task.done;
+  box.addEventListener("change", function () {
+    box.disabled = true;
+    postJSON("/api/tasks/" + encodeURIComponent(task.id), { done: box.checked }, "PATCH")
+      .then(function () { return refreshState(); })
+      .catch(function () {
+        box.checked = !box.checked;
+        box.disabled = false;
+      });
+  });
+  label.appendChild(box);
+  label.appendChild(el("span", task.done ? "task-done" : null, task.text || ""));
+  li.appendChild(label);
+  return li;
+}
+
+function dockDoneItem(text) {
+  var li = el("li", "dock-item dock-done-item");
+  li.appendChild(el("span", "dock-check-mark", null));
+  li.appendChild(el("span", "dock-done-text", text));
+  return li;
+}
+
+function renderDock() {
+  if (!byId("workspace-dock")) return;
+  var goals = (state && state.goals) || [];
+  var tasks = (state && state.tasks) || [];
+  var activeGoals = goals.filter(function (g) { return g.status === "ativa"; });
+  var doneGoals = goals.filter(function (g) { return g.status === "feita"; });
+  var openTasks = tasks.filter(function (t) { return t.done === false; });
+  var doneTasks = tasks.filter(function (t) { return t.done === true; });
+
+  var goalsList = byId("dock-goals");
+  goalsList.textContent = "";
+  if (!activeGoals.length) goalsList.appendChild(el("li", "empty", "Nenhuma meta ativa."));
+  activeGoals.slice(0, 4).forEach(function (g) { goalsList.appendChild(dockGoalItem(g)); });
+
+  var openList = byId("dock-open");
+  openList.textContent = "";
+  if (!openTasks.length) openList.appendChild(el("li", "empty", "Nada em andamento."));
+  openTasks.slice(0, 6).forEach(function (t) { openList.appendChild(dockTaskItem(t)); });
+
+  var doneList = byId("dock-done");
+  doneList.textContent = "";
+  var doneItems = [];
+  doneTasks.slice(0, 4).forEach(function (t) { doneItems.push(t.text || ""); });
+  doneGoals.slice(0, 3).forEach(function (g) { doneItems.push(g.title || ""); });
+  if (!doneItems.length) doneList.appendChild(el("li", "empty", "Nada concluído ainda."));
+  doneItems.slice(0, 5).forEach(function (text) { doneList.appendChild(dockDoneItem(text)); });
+
+  var activityList = byId("dock-activity");
+  activityList.textContent = "";
+  var activity = ((state && state.activity) || []).slice(-4).reverse();
+  if (!activity.length) activityList.appendChild(el("li", "empty", "Sem atividade."));
+  activity.forEach(function (entry) {
+    var li = el("li", "dock-activity-item");
+    li.appendChild(el("span", "dock-activity-text", entry.text || ""));
+    li.appendChild(el("span", "dock-activity-time", formatDate(entry.ts)));
+    activityList.appendChild(li);
+  });
+}
+
+function syncDockLayout() {
+  var dock = byId("workspace-dock");
+  var toggle = byId("dock-toggle");
+  if (!dock || !toggle) return;
+  dock.classList.toggle("dock-collapsed", !dockOpen);
+  toggle.setAttribute("aria-expanded", dockOpen ? "true" : "false");
+}
+
+function toggleDock() {
+  dockOpen = !dockOpen;
+  syncDockLayout();
+  if (dockOpen) renderDock();
 }
 
 // ---------- conversas (drawer) ----------
@@ -1718,6 +1935,8 @@ function render() {
   if (!state) return;
   renderStatus();
   renderChat();
+  renderQuestions();
+  renderDock();
   renderHandoff();
   renderThreads();
   renderNews();
@@ -1757,6 +1976,15 @@ function connectEvents() {
       onChatDelta(JSON.parse(ev.data));
     } catch (e) {}
   });
+
+  source.addEventListener("chat_reasoning", function (ev) {
+    try {
+      onChatReasoning(JSON.parse(ev.data));
+    } catch (e) {}
+  });
+
+  source.addEventListener("question_open", function () { refreshState(); });
+  source.addEventListener("question_answered", function () { refreshState(); });
 
   source.addEventListener("chat_done", function (ev) {
     var data = {};
@@ -1873,6 +2101,17 @@ function setup() {
   byId("thread-search").addEventListener("input", renderThreads);
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") closeDrawer();
+  });
+
+  // painel de trabalho
+  dockOpen = true;
+  try {
+    if (localStorage.getItem("opin.dock") === "fechado") dockOpen = false;
+  } catch (e) {}
+  syncDockLayout();
+  byId("dock-toggle").addEventListener("click", function () {
+    toggleDock();
+    try { localStorage.setItem("opin.dock", dockOpen ? "aberto" : "fechado"); } catch (e) {}
   });
 
   // memória

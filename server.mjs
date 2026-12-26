@@ -14,7 +14,7 @@ import {
 import { Store, actionTarget, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { collectNews } from "./lib/news.mjs";
-import { effectiveSandbox } from "./lib/sandbox.mjs";
+import { effectiveSandbox, sandboxCapabilities } from "./lib/sandbox.mjs";
 import { runResearch } from "./lib/research.mjs";
 import {
   buildAttempts,
@@ -24,6 +24,9 @@ import {
   priceFor,
   remainingBudget
 } from "./lib/router.mjs";
+import { buildGoalPrompt, goalProgressPatch, parseNextAction, shouldAttempt } from "./lib/goals.mjs";
+import { createBrowserRelay } from "./lib/browser.mjs";
+import { actionPolicy, normalizeAction } from "./lib/actions.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -183,7 +186,7 @@ async function readBody(req, maxBytes = 1024 * 1024) {
   }
 }
 
-const APPROVAL_KINDS = ["site.add", "reminder.add", "task.add"];
+const APPROVAL_KINDS = ["site.add", "reminder.add", "task.add", "browser.open", "browser.submit", "file.write"];
 
 export function createApp(options = {}) {
   const rootDir = options.rootDir || __dirname;
@@ -217,6 +220,7 @@ export function createApp(options = {}) {
       tasks: store.state.tasks,
       approvals: store.state.approvals,
       rules: store.state.rules,
+      questions: store.state.questions,
       audit: store.state.audit,
       artifacts: store.state.artifacts.map((artifact) => ({
         id: artifact.id,
@@ -385,6 +389,7 @@ export function createApp(options = {}) {
       for (let i = 0; i < attempts.length; i++) {
         const target = attempts[i];
         let streamed = false;
+        let reasoning = "";
         try {
           const client = await getPi(conversationId, target, { expertId: conv.expertId || "" });
           setBot("trabalhando", "pensando");
@@ -392,11 +397,15 @@ export function createApp(options = {}) {
             onDelta: (delta) => {
               streamed = true;
               broadcast("chat_delta", { conversationId, text: delta });
+            },
+            onReasoning: (delta) => {
+              reasoning += delta;
+              broadcast("chat_reasoning", { conversationId, text: delta });
             }
           });
           recordModelUsage({ role: "chat", ...target, result, ok: true, note: target.source });
           const text = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
-          store.addMessage(conversationId, "assistant", text);
+          store.addMessage(conversationId, "assistant", text, { reasoning: String(result?.reasoning || reasoning).trim() });
           reply = text;
           lastError = null;
           break;
@@ -537,7 +546,24 @@ export function createApp(options = {}) {
 
   // ---------- aprovações, regras e auditoria ----------
 
-  function executeApprovalAction(kind, payload = {}) {
+  function capabilitySandbox() {
+    const caps = sandboxCapabilities(cfg.sandbox);
+    const fileMode = caps.fileWrite?.mode || "memory-only";
+    return {
+      browser: caps.browser?.enabled === true,
+      allowPrivateHosts: caps.allowPrivateHosts === true,
+      fileWrite: fileMode,
+      capabilities: { fileWrite: { mode: fileMode, roots: caps.fileWrite?.roots || [] } }
+    };
+  }
+
+  function getBrowserRelay() {
+    const b = cfg.browser || {};
+    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988";
+    return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 15000 });
+  }
+
+  async function executeApprovalAction(kind, payload = {}) {
     if (kind === "site.add") {
       const site = store.addSite({ name: payload.name, url: payload.url, purpose: payload.purpose || "Aprovado pelo usuário" });
       return { siteId: site.id, url: site.url };
@@ -562,16 +588,65 @@ export function createApp(options = {}) {
       const task = store.addTask({ text, conversationId: payload.conversationId || "" });
       return { taskId: task.id };
     }
+    if (kind === "browser.open" || kind === "browser.submit") {
+      const data = normalizeAction(kind, payload);
+      if (!data || !data.url) {
+        const err = new Error("Endereço inválido para o navegador");
+        err.status = 400;
+        throw err;
+      }
+      const relay = getBrowserRelay();
+      const opened = await relay.open(data.url);
+      const tabId = opened && opened.tabId != null ? opened.tabId : opened;
+      if (kind === "browser.submit") {
+        if (!data.selector) {
+          const err = new Error("Seletor obrigatório para enviar");
+          err.status = 400;
+          throw err;
+        }
+        await relay.submit(tabId, data.selector);
+      }
+      return { tabId };
+    }
+    if (kind === "file.write") {
+      const data = normalizeAction(kind, payload);
+      if (!data || !data.path) {
+        const err = new Error("Caminho inválido para escrita");
+        err.status = 400;
+        throw err;
+      }
+      const baseDir = path.join(rootDir, "data", "files");
+      const target = path.resolve(baseDir, data.path);
+      if (!target.startsWith(path.resolve(baseDir) + path.sep)) {
+        const err = new Error("Caminho fora da pasta permitida");
+        err.status = 400;
+        throw err;
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, String(data.content || ""), "utf8");
+      return { path: target };
+    }
     const err = new Error("Tipo de ação desconhecido");
     err.status = 400;
     throw err;
   }
 
-  function proposeApproval({ kind, label = "", payload = {} } = {}) {
+  async function proposeApproval({ kind, label = "", payload = {} } = {}) {
     if (!APPROVAL_KINDS.includes(kind)) {
       const err = new Error("Tipo de aprovação inválido");
       err.status = 400;
       throw err;
+    }
+    if (kind === "browser.open" || kind === "browser.submit" || kind === "file.write") {
+      const policy = actionPolicy(kind, payload, { sandbox: capabilitySandbox(), config: cfg });
+      if (policy === "deny") {
+        const blockedTarget = actionTarget(kind, payload);
+        const blocked = store.addApproval({ kind, label, payload, status: "auto_negada", note: "Política de permissões negou" });
+        store.addAudit("regra", "ação negada pela política", blockedTarget, kind);
+        logActivity("approval", `Ação ${kind} negada pela política: ${blockedTarget}`.slice(0, 140));
+        broadcastState();
+        return { approval: blocked, executed: false };
+      }
     }
     const rule = store.findRule(kind, payload);
     const target = actionTarget(kind, payload);
@@ -586,7 +661,7 @@ export function createApp(options = {}) {
       let executed = false;
       let note = "Regra permanente aprovou";
       try {
-        executeApprovalAction(kind, payload);
+        await executeApprovalAction(kind, payload);
         executed = true;
       } catch (err) {
         note = "Regra aprovou, mas a ação falhou: " + String(err?.message || err).slice(0, 100);
@@ -603,7 +678,7 @@ export function createApp(options = {}) {
     return { approval, executed: false };
   }
 
-  function decideApproval(id, { decision, remember = false, note = "" } = {}) {
+  async function decideApproval(id, { decision, remember = false, note = "" } = {}) {
     const approval = store.state.approvals.find((item) => item.id === id);
     if (!approval) {
       const err = new Error("Aprovação não encontrada");
@@ -629,7 +704,7 @@ export function createApp(options = {}) {
     }
     if (decision === "approve") {
       try {
-        executeApprovalAction(approval.kind, approval.payload);
+        await executeApprovalAction(approval.kind, approval.payload);
       } catch (err) {
         const e = new Error("Não foi possível executar: " + String(err?.message || err));
         e.status = 400;
@@ -711,7 +786,7 @@ export function createApp(options = {}) {
       logActivity("research", `Pesquisa concluída: ${job.query}`.slice(0, 140));
       for (const source of result.sources.slice(0, 3)) {
         if (!source || !source.url || hasSiteOrPendingApproval(source.url)) continue;
-        proposeApproval({
+        await proposeApproval({
           kind: "site.add",
           label: `Guardar fonte ${source.name || source.url}`.slice(0, 160),
           payload: { name: source.name || "", url: source.url, purpose: `Fonte da pesquisa: ${job.query}`.slice(0, 160) }
@@ -978,6 +1053,119 @@ export function createApp(options = {}) {
     }
   }
 
+  // ---------- loop de meta ----------
+
+  let goalRunQueue = Promise.resolve();
+  let lastGoalRunAt = 0;
+  const GOAL_CYCLE_MS = 30 * 60 * 1000;
+
+  function maybeRunGoalCycle(now = new Date()) {
+    if (Date.now() - lastGoalRunAt < GOAL_CYCLE_MS) return goalRunQueue;
+    lastGoalRunAt = Date.now();
+    goalRunQueue = goalRunQueue
+      .then(() => runGoalCycle(now))
+      .catch((err) => console.error("[opin-bot] meta:", err?.message || err));
+    return goalRunQueue;
+  }
+
+  async function runGoalCycle(now) {
+    if (overDailyBudget()) return { skipped: "budget" };
+    if (inQuietHours(now, cfg.proactivity.quietHours)) return { skipped: "quiet" };
+    const dateKey = localDateKey(now);
+    const candidates = store.state.goals
+      .filter((goal) => goal.status === "ativa" && (goal.progress || 0) < 100)
+      .filter((goal) =>
+        shouldAttempt(goal, now, {
+          lastAttemptAt: goal.lastAttemptAt,
+          attemptsToday: goal.attemptDate === dateKey ? goal.attemptsToday || 0 : 0
+        })
+      );
+    if (!candidates.length) return { skipped: "none" };
+    const goal = candidates[0];
+    const context = {
+      tasks: store.state.tasks.filter((t) => !t.done).slice(0, 8).map((t) => t.text),
+      news: store.state.news.items.slice(0, 5).map((n) => n.title),
+      memory: store.readMemory().main.replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 800),
+      lastActions: store.state.activity.filter((a) => a.kind === "goal").slice(0, 5).map((a) => a.text)
+    };
+    const bgModel = cfg.model.background || cfg.model.chat;
+    const client = piFactory({
+      cwd: rootDir,
+      provider: bgModel.provider,
+      model: bgModel.model,
+      ephemeral: true,
+      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      timeoutMs: 120000
+    });
+    let raw = "";
+    let usageResult = null;
+    try {
+      if (client && typeof client.start === "function") await client.start();
+      usageResult = await client.prompt(buildGoalPrompt(goal, context));
+      raw = String(usageResult?.text || "");
+    } catch (err) {
+      recordModelUsage({ role: "goal", provider: bgModel.provider, model: bgModel.model, ok: false });
+      logActivity("goal_error", `Meta "${goal.title}": falha ao consultar o modelo`);
+      broadcastState();
+      return { skipped: "model", error: String(err?.message || err).slice(0, 200) };
+    } finally {
+      await stopPiInstance(client);
+    }
+    recordModelUsage({ role: "goal", provider: bgModel.provider, model: bgModel.model, result: usageResult, ok: Boolean(raw) });
+    const action = parseNextAction(raw);
+    store.noteGoalAttempt(goal.id, dateKey);
+    if (!action) {
+      logActivity("goal", `Meta "${goal.title}": nenhuma ação válida nesta rodada`);
+      broadcastState();
+      return { skipped: "noaction" };
+    }
+    const outcome = await executeGoalAction(goal, action);
+    logActivity("goal", `Meta "${goal.title}": ${outcome}`.slice(0, 140));
+    broadcastState();
+    return { action, outcome };
+  }
+
+  async function executeGoalAction(goal, action) {
+    const payload = action.payload || {};
+    const title = String(action.title || "").trim().slice(0, 160);
+    const bump = () => {
+      const patch = goalProgressPatch(goal, action);
+      store.updateGoal(goal.id, { progress: patch.progress });
+      return patch;
+    };
+    if (action.kind === "task.add") {
+      const text = String(payload.text || title || "").trim();
+      if (text) store.addTask({ text: text.slice(0, 400), goalId: goal.id });
+      store.addMessage("main", "assistant", `Avanço na meta "${goal.title}": tarefa ${text}`.trim());
+      bump();
+      return "tarefa criada";
+    }
+    if (action.kind === "reminder.add") {
+      const text = String(payload.text || title || "").trim();
+      if (text) store.addReminder({ text: text.slice(0, 400), at: payload.at || new Date(Date.now() + 3600 * 1000).toISOString() });
+      store.addMessage("main", "assistant", `Avanço na meta "${goal.title}": lembrete ${text}`.trim());
+      bump();
+      return "lembrete criado";
+    }
+    if (action.kind === "research") {
+      const query = String(payload.query || title || goal.title).trim().slice(0, 200);
+      const job = store.addResearch({ query, conversationId: "main" });
+      enqueueResearch(job);
+      bump();
+      return "pesquisa iniciada";
+    }
+    if (action.kind === "note") {
+      store.addMessage("main", "assistant", `${title}: ${String(action.rationale || "").trim()}`.trim());
+      bump();
+      return "nota registrada";
+    }
+    if (action.kind === "browser.open" || action.kind === "browser.submit") {
+      await proposeApproval({ kind: action.kind, label: title, payload });
+      return "aguardando aprovação do navegador";
+    }
+    return "sem execução";
+  }
+
   // ---------- agendador ----------
 
   let schedulerTimer = null;
@@ -1016,6 +1204,8 @@ export function createApp(options = {}) {
         broadcastState();
       }
     }
+
+    maybeRunGoalCycle(now);
   }
 
   function startScheduler() {
@@ -1220,14 +1410,14 @@ export function createApp(options = {}) {
 
     if (method === "POST" && pathname === "/api/approvals") {
       const body = await readBody(req);
-      const result = proposeApproval({ kind: body.kind, label: body.label, payload: body.payload });
+      const result = await proposeApproval({ kind: body.kind, label: body.label, payload: body.payload });
       return sendJson(res, 201, result);
     }
 
     let m = /^\/api\/approvals\/([^/]+)$/.exec(pathname);
     if (m && method === "POST") {
       const body = await readBody(req);
-      const approval = decideApproval(m[1], {
+      const approval = await decideApproval(m[1], {
         decision: body.decision,
         remember: body.remember === true || body.remember === "always" || body.remember === "never" ? body.remember : false,
         note: typeof body.note === "string" ? body.note : ""
@@ -1254,6 +1444,47 @@ export function createApp(options = {}) {
       store.addAudit("usuário", "removeu regra permanente", m[1], "");
       broadcastState();
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/questions") {
+      const body = await readBody(req);
+      const question = store.addQuestion({
+        text: body.text,
+        options: body.options,
+        allowFreeText: body.allowFreeText === true,
+        conversationId: typeof body.conversationId === "string" ? body.conversationId : "main"
+      });
+      if (!question) return sendJson(res, 400, { error: "texto obrigatório" });
+      logActivity("question", `Pergunta aberta: ${question.text.slice(0, 80)}`);
+      broadcast("question_open", { questionId: question.id });
+      broadcastState();
+      return sendJson(res, 201, { question });
+    }
+
+    m = /^\/api\/questions\/([^/]+)\/answer$/.exec(pathname);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      const question = store.answerQuestion(m[1], { choice: body.choice ?? null, text: body.text || "" });
+      if (!question) return sendJson(res, 400, { error: "pergunta não encontrada ou resposta inválida" });
+      const chosenLabel = question.answer.choice
+        ? (question.options.find((opt) => opt.id === question.answer.choice)?.label || "")
+        : "";
+      const answerText = chosenLabel || question.answer.text;
+      store.addMessage(question.conversationId, "user", `Resposta: ${answerText}`);
+      logActivity("question", `Pergunta respondida: ${answerText}`.slice(0, 140));
+      broadcast("question_answered", { questionId: question.id });
+      broadcastState();
+      enqueueChat({ conversationId: question.conversationId, message: `Resposta à sua pergunta: ${answerText}` });
+      return sendJson(res, 200, { question });
+    }
+
+    m = /^\/api\/questions\/([^/]+)\/cancel$/.exec(pathname);
+    if (m && method === "POST") {
+      const question = store.cancelQuestion(m[1]);
+      if (!question) return sendJson(res, 400, { error: "pergunta não encontrada" });
+      broadcast("question_answered", { questionId: question.id });
+      broadcastState();
+      return sendJson(res, 200, { question });
     }
 
     if (method === "POST" && pathname === "/api/chat") {
