@@ -235,6 +235,52 @@ test("conversas paralelas têm histórico próprio, sessão Pi própria e podem 
   }
 });
 
+test("memória pode deixar de ser compartilhada com o Pi nas configurações", async () => {
+  const setup = tempSetup();
+  fs.mkdirSync(setup.memoryDir, { recursive: true });
+  fs.writeFileSync(path.join(setup.memoryDir, "memory.md"), "Gosto de café.");
+  fs.writeFileSync(path.join(setup.memoryDir, "memorytemp.md"), "Sessão compartilhada.");
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = (p, body) => fetch(addr.url + p, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }));
+    const privDir = path.join(setup.dataDir, "memory");
+
+    const initial = await getState(addr.url);
+    assert.equal(initial.config.memory.shared, true);
+    assert.equal(initial.memoryFiles.main, path.join(setup.memoryDir, "memory.md"));
+    assert.equal(initial.memory.main, "Gosto de café.");
+
+    const off = await post("/api/config", { memory: { shared: false } });
+    assert.equal(off.status, 200);
+    assert.equal(off.json.config.memory.shared, false);
+    const stateOff = await getState(addr.url);
+    assert.equal(stateOff.memoryFiles.main, path.join(privDir, "memory.md"));
+    assert.equal(stateOff.memoryFiles.temp, path.join(privDir, "memorytemp.md"));
+    assert.equal(stateOff.memory.main, "Gosto de café.");
+    assert.equal(stateOff.memory.temp, "Sessão compartilhada.");
+
+    await post("/api/memory", { main: "Nota privada." });
+    assert.equal(fs.readFileSync(path.join(privDir, "memory.md"), "utf8"), "Nota privada.");
+    assert.equal(fs.readFileSync(path.join(setup.memoryDir, "memory.md"), "utf8"), "Gosto de café.");
+
+    const on = await post("/api/config", { memory: { shared: true } });
+    assert.equal(on.status, 200);
+    const stateOn = await getState(addr.url);
+    assert.equal(stateOn.config.memory.shared, true);
+    assert.equal(stateOn.memoryFiles.main, path.join(setup.memoryDir, "memory.md"));
+    assert.equal(stateOn.memory.main, "Gosto de café.");
+    assert.equal(fs.readFileSync(path.join(privDir, "memory.md"), "utf8"), "Nota privada.");
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
 test("memória lê e grava arquivos do Pi", async () => {
   const setup = tempSetup();
   const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });

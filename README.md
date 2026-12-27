@@ -40,7 +40,7 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 | --- | --- |
 | `server.mjs` | daemon HTTP em 127.0.0.1, rotas REST, SSE em `/api/events`, filas de chat, memória, pesquisa, rotina, orquestração e metas, agendador, autenticação remota, notificações, anexos e provedores |
 | `lib/config.mjs` | padrões, validação, gravação e geração de token remoto |
-| `lib/store.mjs` | estado em `data\state.json`, anexos, notificações e leitura e escrita de `~\.pi\agent\memory.md` e `memorytemp.md` |
+| `lib/store.mjs` | estado em `data\state.json`, anexos, notificações e leitura e escrita de `memory.md` e `memorytemp.md` em `~\.pi\agent` (compartilhados com o Pi) ou em `data\memory` (privados do bot) |
 | `lib/pi.mjs` | cliente RPC do Pi por subprocesso, streaming, sessão por conversa, uso de tokens e catálogo de modelos |
 | `lib/router.mjs` | tentativas de modelo, cálculo de custo e decisão de orçamento |
 | `lib/sandbox.mjs` | teto duro da pesquisa e validação de URL |
@@ -60,10 +60,10 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 2. Aprovações: ações externas propostas pelo bot entram como pendentes. Os tipos são `site.add`, `reminder.add`, `task.add`, `browser.open`, `browser.submit` e `file.write`. A view Aprovações permite aprovar ou negar, com a opção de lembrar a decisão como regra permanente por tipo e padrão. Regras aprovam ou negam sozinhas as próximas ações iguais, e toda decisão fica na auditoria. Rotas: `POST /api/approvals`, `POST /api/approvals/:id`, `GET/POST /api/rules`, `DELETE /api/rules/:id` e `GET /api/audit`.
 3. Metas: além do progresso, conclusão, arquivamento e exclusão, cada meta pode rodar um ciclo em background parecido com uma rotina. O modelo recebe a meta, propõe uma ação no formato fechado (`task.add`, `reminder.add`, `research`, `browser.open`, `browser.submit` ou `note`), o servidor valida a resposta, registra a tentativa do dia e manda a ação pelo caminho de aprovação, nunca direto. Resposta inválida não vira ação. Rotas: `POST /api/goals`, `PATCH/DELETE /api/goals/:id`.
 4. Perguntas: o bot pode abrir uma pergunta com opções e texto ao usuário. A pergunta fica pendente no chat e na view até ser respondida ou cancelada, e a resposta entra no histórico da conversa. Rotas: `POST /api/questions`, `POST /api/questions/:id/answer`, `POST /api/questions/:id/cancel`.
-5. Memória: depois de cada resposta, o modelo de fundo (`model.background`) revisa `memory.md` e `memorytemp.md`, preservando os marcadores, e grava o resultado. A tela de Memória permite editar os dois textos à mão, buscar por termo no conteúdo atual e no histórico, esquecer um termo, restaurar uma versão, ver as últimas revisões e promover a memória temporária para a principal. Também mostra o caminho dos arquivos e abre o conteúdo bruto em nova aba. Rotas: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
+5. Memória: depois de cada resposta, o modelo de fundo (`model.background`) revisa `memory.md` e `memorytemp.md`, preservando os marcadores, e grava o resultado. A tela de Memória permite editar os dois textos à mão, buscar por termo no conteúdo atual e no histórico, esquecer um termo, restaurar uma versão, ver as últimas revisões e promover a memória temporária para a principal. Também mostra o caminho dos arquivos e abre o conteúdo bruto em nova aba. Em Configurações, Memória, o interruptor `memory.shared` escolhe se os arquivos ficam em `~/.pi/agent` (compartilhados com o Pi, padrão) ou em `data/memory` (privados do OPIN BOT); ao desligar, o conteúdo atual é copiado para a pasta privada e as revisões seguintes não vão para o Pi. Rotas: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
 6. Notícias e feeds: a view Notícias busca pelo prompt configurado e mostra cada item com imagem e resumo extraídos da página de origem, e permite salvar ou dispensar. Em `news.sourceMode`, `auto` usa Google News com fallback para os feeds padrão e `custom` usa só os feeds RSS ativos cadastrados. Feeds podem ser cadastrados, ligados, desligados e excluídos; G1 e Hacker News já vêm ativos. Horários múltiplos ficam em `news.times`. Rotas: `POST/PATCH/DELETE /api/feeds`, `POST /api/news/item/:id` com `save` ou `hide`, `POST /api/news/refresh`.
 7. Pesquisa de fundo: a view Pesquisa dispara uma consulta somente leitura, que consulta as mesmas fontes das notícias e os sites cadastrados manualmente, lê trechos de páginas públicas e entrega um relatório na conversa principal, com card e artefato em markdown. Se uma fonte ainda não estiver cadastrada em Sites, o bot propõe a inclusão como aprovação. Rotas: `POST /api/research`, `DELETE /api/research/:id`.
-8. Brief, proatividade e modo ativo: o brief reúne notícias, metas, tarefas abertas e lembretes e é entregue no chat nos horários de `briefing.times`, respeitando o horário de silêncio e o limite de interrupções por dia. O botão de relógio no topo do chat alterna o modo ativo (`proactivity.active`): quando ligado, o agendador faz check-ins periódicos a cada `proactivity.intervalMinutes`, sem aviso durante o silêncio. Os controles, o botão "Entregar brief agora" e o "Testar agora" do check-in ficam em Configurações, Proatividade. Rotas: `POST /api/briefing/run`, `POST /api/presence`, `POST /api/presence/run`.
+8. Brief, proatividade e modo ativo: o brief reúne notícias, metas, tarefas abertas e lembretes e é entregue no chat nos horários de `briefing.times`, respeitando o horário de silêncio e o limite de interrupções por dia. O brief (`briefing.enabled`) e o modo ativo (`proactivity.active`) vêm ligados por padrão. O botão de relógio no topo do chat alterna o modo ativo: quando ligado, o agendador faz check-ins periódicos a cada `proactivity.intervalMinutes`, sem aviso durante o silêncio. Os controles, o botão "Entregar brief agora" e o "Testar agora" do check-in ficam em Configurações, Proatividade. Rotas: `POST /api/briefing/run`, `POST /api/presence`, `POST /api/presence/run`.
 9. Rotinas: cada rotina tem título, instrução, horário e dias da semana. O agendador executa com o modelo de fundo uma vez por dia no horário, entrega o resumo no chat e permite execução sob demanda. Rotas: `POST/PATCH/DELETE /api/routines` e `POST /api/routines/:id/run`.
 10. Especialistas: 12 especialistas padrão, incluindo o Geral (`exp_geral`), que é o padrão de toda conversa e não pode ser excluído, além de Pesquisador, Programador, Redator, Revisor, Planejador, Analista de dados, Professor, Tradutor, Criativo, Conselheiro e Debugger. O especialista escolhido nos detalhes da conversa soma as instruções dele à persona; excluir um especialista em uso devolve a conversa para o Geral. O botão "Orquestrar especialistas" pede a vários especialistas e junta as respostas em um card com artefato. Rotas: `POST/PATCH/DELETE /api/experts` e `POST /api/orchestrate`.
 11. Tarefas, metas e ideias: metas aceitam progresso, conclusão, arquivamento e exclusão; ideias podem ser aceitas ou dispensadas; tarefas têm concluir e excluir. Metas, ideias, tarefas e lembretes podem ficar ligados à conversa em que nasceram. Respostas do chat têm ações para virar meta, ideia, tarefa ou artefato.
@@ -88,11 +88,11 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 3. `model.fallbacks` lista os modelos de reserva na ordem de tentativa; `model.prices` guarda o preço por milhão de tokens de entrada e saída por `provider/model`; `model.dailyCapUsd` é o teto diário opcional, com padrão `0` (desligado); `model.effort` aceita `off`, `minimal`, `low`, `medium`, `high`, `xhigh` ou `max` (padrão `medium`).
 4. `persona.name`, `persona.language`, `persona.tone` e `persona.guidelines` montam o system prompt.
 5. `news.prompt`, `news.interests`, `news.sourceMode` (`auto` ou `custom`), `news.times`, `news.enabled` e `news.limit` controlam a coleta diária; `news.at` é aceito como horário único e espelha o primeiro item de `news.times`.
-6. `briefing.enabled` e `briefing.times` controlam o brief; `briefing.at` é aceito como horário único; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` e `proactivity.dailyCap` controlam nível de interrupção, silêncio, modo ativo, intervalo do check-in e limite de briefs.
+6. `briefing.enabled` e `briefing.times` controlam o brief; `briefing.at` é aceito como horário único; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` e `proactivity.dailyCap` controlam nível de interrupção, silêncio, modo ativo, intervalo do check-in e limite de briefs. `briefing.enabled` e `proactivity.active` vêm ligados por padrão e só ficam desligados com `false` explícito.
 7. `sandbox.researchEnabled`, `sandbox.tools`, `sandbox.maxFetchBytes` e `sandbox.timeoutMs` controlam a pesquisa de fundo e as ferramentas no chat.
 8. `browser.profile`, `browser.relayUrl` e `browser.approveSubmit` controlam o cliente do relay de navegador.
 9. `remote.enabled` e `remote.token` controlam o token de API.
-10. `memory.autoUpdate` liga ou desliga a revisão automática da memória.
+10. `memory.autoUpdate` liga ou desliga a revisão automática da memória; `memory.shared` (padrão `true`) escolhe se ela é compartilhada com o Pi em `~/.pi/agent` ou fica privada em `data/memory`.
 11. `ui.theme` aceita `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` ou `contraste`; `ui.accent` aceita `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` ou `ciano`.
 12. Provedores e modelos ficam em `~/.pi/agent/models.json`; o OPIN BOT lê e grava esse arquivo pelo painel, sem exibir a chave completa.
 
@@ -102,13 +102,13 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-São 128 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 130 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 132 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 134 testes quando o provider está disponível.
 
 ## Estrutura
 
@@ -128,7 +128,7 @@ A suíte completa é `node --test`, com 132 testes quando o provider está dispo
 │   ├── research.mjs     pesquisa de fundo
 │   ├── router.mjs       fallback de modelo e custo
 │   ├── sandbox.mjs      teto da pesquisa e validação de URL
-│   └── store.mjs        estado em data/state.json e memória do Pi
+│   └── store.mjs        estado em data/state.json e memória (do Pi ou privada)
 ├── public/              index.html, app.js, styles.css, logo.svg e favicon.svg, sem build
 ├── scripts/
 │   ├── launcher/        fonte C# do OPIN BOT.exe

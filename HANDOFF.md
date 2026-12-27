@@ -10,7 +10,7 @@ Estado em 27 de dezembro de 2026, para continuar o desenvolvimento em outra sess
 4. Branch: `main`
 5. Últimos commits: `0080a89` (artefatos completos com mini sites, promoção de memória e foco preso), `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat), `414e2f7` (handoff) e `6220cd3` (editor estruturado de modelos de provedor e preservação de campos extras)
 6. Servidor em uso: `node server.mjs` na cópia do Desktop, porta `4780`, escutando em `127.0.0.1`
-7. Memória do bot: `C:\Users\Kelvin\.pi\agent\memory.md` e `memorytemp.md`, fora do repositório e compartilhada entre o repositório e a cópia do Desktop
+7. Memória do bot: `C:\Users\Kelvin\.pi\agent\memory.md` e `memorytemp.md` quando `memory.shared` está ligado (padrão), fora do repositório e compartilhada entre o repositório, a cópia do Desktop e o Pi; com `memory.shared` desligado, fica privada em `data\memory\` dentro de cada instalação
 8. Dossiê local do perfil: `C:\Users\Kelvin\opin-bot\data\perfil-kelvin.md`, fora do Git
 
 ## Comandos
@@ -27,13 +27,13 @@ node server.mjs
 cd "$env:USERPROFILE\Desktop\OPIN BOT"
 node server.mjs
 
-# Suíte rápida, sem o teste real do Pi (128 testes)
+# Suíte rápida, sem o teste real do Pi (130 testes)
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 
 # Teste real do Pi, leva cerca de dois minutos e depende de rede e provider (4 testes)
 node --test test/pi.test.mjs
 
-# Suíte completa (132 testes com provider disponível)
+# Suíte completa (134 testes com provider disponível)
 node --test
 
 # Início automático, watchdog e launcher
@@ -73,7 +73,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 23. Memória do Muse aplicada em `~\.pi\agent\memory.md` (perfil consolidado, 3492 caracteres) e `memorytemp.md` com os marcadores padrão. Dossiê completo local em `data\perfil-kelvin.md`, fora do Git.
 24. README.md reescrito e README.en.md criado no padrão dos outros projetos do Kelvin, sem caminhos da máquina.
 25. Notícias com enriquecimento de página: resolução de links do Google News para a URL da publisher, resumo e imagem extraídos (og/twitter/description, og:image, primeiro parágrafo), com prazo e concorrência limitados. `lib/news.mjs` expõe `extractPageMeta`, `enrichNewsItems`, `resolveGoogleNewsLink`, `isGoogleNewsArticleUrl`.
-26. Modo ativo/ocioso (proatividade): `proactivity.active` (padrão false) e `proactivity.intervalMinutes` (padrão 30, clamp 1..1440), check-in periódico no agendador respeitando horário de silêncio, rota `POST /api/presence`, botão de alternar no cabeçalho do chat e campos no painel de Proatividade.
+26. Modo ativo/ocioso (proatividade): `proactivity.active` (padrão true, só desliga com `false` explícito), `briefing.enabled` (padrão true) e `proactivity.intervalMinutes` (padrão 30, clamp 1..1440), check-in periódico no agendador respeitando horário de silêncio, rota `POST /api/presence`, botão de alternar no cabeçalho do chat e campos no painel de Proatividade.
 27. Ferramentas de agente nativo no chat por padrão: `sandbox.tools` = true (`clampConfig` usa `!== false`), `buildPersona(cfg, { tools })` adapta o system prompt, `/api/permissions` expõe `caps.tools.enabled`. Chat em segundo plano/ephemeral segue com `--no-tools`.
 28. Provedores: `lib/providers.mjs` faz CRUD em `~/.pi/agent/models.json` (fonte de verdade do Pi). A chave nunca volta ao cliente, só `hasKey` e `apiKeyLast4`; cadastro exige nome válido, URL http/https, `api` conhecida e ao menos 1 modelo. Toda mudança limpa o cache de modelos e chama `resetPi()`. Rotas: `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/:name` (400, 404, 409).
 29. Editor estruturado de modelos no painel Provedores: uma linha por modelo com ID, nome, Texto fixo, Visão, Raciocínio, contexto, saída máxima e custos de entrada, saída, cache de leitura e cache de escrita (US$/1M), botões Adicionar/Remover modelo e validação de linhas vazias e números. `normalizeModel` preserva campos extras do modelo e de `cost`, descartando só `__proto__`, `prototype` e `constructor`; extras aparecem em nota na linha.
@@ -88,12 +88,13 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 38. Artefatos completos com vários arquivos: `kind` em `nota`, `relatorio`, `codigo` e `site`; `files[]` com `{path, content}`, `entry`, `language` e `updatedAt`. Limites: 40 arquivos, 200 KB por arquivo, 600 KB no total, 100 artefatos. Caminhos validados por `cleanArtifactPath` (rejeita `..`, absolutos, unidade, caracteres proibidos e ponto/espaço no fim); duplicatas e o entry de site (precisa ser `.html`/`.htm`) são conferidos. `POST /api/artifacts`, `GET /api/artifacts/:id` (markdown para nota e relatório, HTML isento em sandbox para site, texto plano para código; `?format=json` devolve o artefato completo), `GET /api/artifacts/:id/file?path=&download=1`, `PATCH` e `DELETE /api/artifacts/:id`.
 39. Mini sites na interface: nova view Artefatos no rail, com lista, visualizador por abas de arquivo, prévia de site em `iframe` isolado (`sandbox="allow-scripts"` e CSP sem rede) montada no cliente por `buildSiteDocument` (inlina CSS, JS, imagens e fontes locais em `srcdoc`), código com copiar e baixar, markdown renderizado, formulário de criação e edição com editor de arquivos por linha. O `buildPersona` ensina o bloco cercado `~~~artifact` ou ```artifact com cabeçalhos `title/kind/entry/language` e arquivos precedidos por `@@@ caminho`; `handleChat` extrai até 5 blocos, salva via `store.addArtifact`, remove o bloco do texto e vincula `artifactId` e `card` à mensagem.
 40. Foco preso no login e no drawer, com retorno ao botão que abriu o drawer ao fechar ou sair com Escape. Metas mostram feedback ao criar, atualizar e excluir. Botão para promover a memória temporária à principal grava os dois textos e chama `POST /api/memory/promote`. Excluir conversa paralela apaga só as sessões Pi dela (`*_opin-bot-<convId>.jsonl`, até 3 níveis). A pesquisa lê sites cadastrados manualmente como fonte e item quando o termo casa. Provedores ganharam editor de campos extras do modelo em JSON (objeto, chaves reservadas barradas e validade conferida), mantendo a nota dos extras dentro de `cost`.
+41. Memória compartilhada com o Pi como escolha do usuário: `memory.shared` (padrão true) em Configurações, Memória. Ligado, `memory.md` e `memorytemp.md` ficam em `~/.pi/agent`; desligado, ficam em `data/memory/` dentro do OPIN BOT. `Store.setMemoryDir` troca a pasta em execução e `applyMemorySharing` no `POST /api/config` alterna os caminhos; ao desligar, copia o conteúdo atual para a pasta privada se ela estiver vazia; ao religar, volta para a memória do Pi sem sobrescrever nem apagar a cópia privada. A view Memória indica o modo ativo e os caminhos reais. O bot passou a vir proativo e ativo por padrão (`proactivity.active` e `briefing.enabled` = true, ausentes ou `true` valem ligado, só `false` explícito desliga).
 
 ## Arquitetura
 
 1. `server.mjs`: daemon HTTP, rotas REST, SSE em `/api/events`, filas de chat, memória, pesquisa, rotina, metas e orquestração, agendador, autenticação remota, orçamento e execução de ações aprovadas.
 2. `lib/config.mjs`: padrões, validação, gravação e geração de token remoto.
-3. `lib/store.mjs`: estado em `data\state.json`, todas as coleções (incluindo perguntas), histórico de memória e leitura e escrita de `~\.pi\agent\memory.md` e `memorytemp.md`.
+3. `lib/store.mjs`: estado em `data\state.json`, todas as coleções (incluindo perguntas), histórico de memória e leitura e escrita de `memory.md` e `memorytemp.md` em `~\.pi\agent` (compartilhada) ou em `data\memory` (privada), com troca de pasta por `setMemoryDir`.
 4. `lib/pi.mjs`: cliente RPC do Pi por subprocesso, streaming de texto e raciocínio, sessão por conversa, uso de tokens e catálogo de modelos.
 5. `lib/router.mjs`: tentativas de modelo, cálculo de custo e decisão de orçamento.
 6. `lib/sandbox.mjs`: teto duro da pesquisa, capabilities de execução e validação de URL.
@@ -105,7 +106,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 12. `lib/providers.mjs`: CRUD de provedores e modelos em `models.json` do Pi, com chave mascarada.
 13. `public/`: interface sem build, com `index.html`, `app.js`, `styles.css`, `logo.svg` e `favicon.svg`.
 14. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-15. `test/`: 128 testes rápidos e 4 testes reais do Pi.
+15. `test/`: 130 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
@@ -123,15 +124,17 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 12. Excluir conversa paralela apaga os arquivos de sessão do Pi daquela conversa (`*_opin-bot-<convId>.jsonl`) até 3 níveis abaixo de `~/.pi/agent/sessions`; a principal não pode ser excluída pela rota.
 13. A pesquisa agora inclui os sites cadastrados manualmente em `sites` na coleta de fontes e itens, além das notícias.
 14. Extras de modelo em provedores: campos extras de topo são editados em textarea JSON por modelo; extras dentro de `cost` não têm editor e continuam preservados, exibidos em nota. Chaves reservadas e `__proto__`/`prototype`/`constructor` são recusadas com mensagem própria.
+15. Compartilhamento da memória: `memory.shared` vem ligado por padrão para manter o comportamento com o Pi. Desligar copia o conteúdo atual para `data/memory` se a pasta privada estiver vazia, sem modificar `~/.pi/agent`; religar usa a memória do Pi como está e preserva a cópia privada. Proatividade e brief passaram a vir ligados por padrão; `false` explícito continua desligando, inclusive nos `config.json` existentes.
 
 ## Estado de verificação
 
-1. Suíte rápida: 128 testes, 128 passando, 0 falhando (sem o teste real do Pi).
-2. Suíte completa `node --test`: 132 testes, 132 passando, 0 falhando, cerca de 133 s (rodada de 27/12/2026).
+1. Suíte rápida: 130 testes, 130 passando, 0 falhando (sem o teste real do Pi).
+2. Suíte completa `node --test`: 134 testes, 134 passando, 0 falhando, cerca de 133 s (rodada de 27/12/2026).
 3. Teste real do Pi: 4 testes, passando na última rodada completa.
 4. Sintaxe de `server.mjs` e `public/app.js` conferida com `node --check`.
 5. Interface validada com navegador real em 27/12/2026, servidor temporário na porta 4799 com `models.json` falso e dados falsos: view Artefatos em desktop e 400x820 (mini site com iframe sandboxed e script executando, abas de arquivo, markdown, código, criação com validação, edição via PATCH, exclusão com confirmação, download e cópia), feedbacks de metas (criar, +10 e excluir), promoção de memória temporária, extras JSON de modelo (inválido blocked e válido gravado preservando `cost.extraCost`), foco preso no login e no drawer e retorno de foco ao botão ao fechar com Escape.
-6. O servidor da cópia do Desktop foi sincronizado e reiniciado e responde em `http://127.0.0.1:4780`.
+6. Compartilhamento de memória e padrões proativos validados em 27/12/2026 no servidor temporário 4799: `memory.shared` marcado por padrão; desmarcar e salvar copiou `memory.md`/`memorytemp.md` para `data/memory`, mudou os caminhos do estado e da view Memória e manteve `~/.pi/agent` intacto; edição pela view gravou só na pasta privada; remarcar voltou aos caminhos do Pi sem apagar a cópia privada; checklist de Proatividade mostrou brief e modo ativo ligados por padrão e o botão do cabeçalho já apareceu como ativo.
+7. O servidor da cópia do Desktop foi sincronizado e reiniciado e responde em `http://127.0.0.1:4780`.
 
 ## O que falta
 
@@ -151,4 +154,4 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 6. A porta padrão é `4780`. Se estiver em uso, o servidor falha com `EADDRINUSE` e pede para fechar a outra instância ou trocar a porta.
 7. Não use a busca web paga do OpenCode. As rotas de pesquisa desta máquina são as skills locais.
 8. O padrão de texto do projeto é português do Brasil, sem emoji e sem travessão, meia risca ou hífen como pontuação decorativa. A interface segue as regras anti-slop, com no máximo duas cores, três tons, quatro tamanhos de tipo e movimento com `prefers-reduced-motion`.
-9. `memory.md` e `memorytemp.md` ficam em `C:\Users\Kelvin\.pi\agent`, fora do repositório, e são compartilhados entre o repositório e a cópia do Desktop. O perfil pessoal não vai para o GitHub.
+9. Com `memory.shared` ligado (padrão), `memory.md` e `memorytemp.md` ficam em `C:\Users\Kelvin\.pi\agent`, fora do repositório, e são compartilhados entre o repositório, a cópia do Desktop e o Pi. Com `memory.shared` desligado, ficam em `data\memory\` de cada instalação, fora do Git. O perfil pessoal não vai para o GitHub.

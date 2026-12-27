@@ -361,7 +361,8 @@ export function createApp(options = {}) {
   const rootDir = options.rootDir || __dirname;
   const configPath = options.configPath || path.join(rootDir, "config.json");
   const dataDir = options.dataDir || path.join(rootDir, "data");
-  const memoryDir = options.memoryDir || path.join(os.homedir(), ".pi", "agent");
+  const sharedMemoryDir = options.memoryDir || path.join(os.homedir(), ".pi", "agent");
+  const privateMemoryDir = path.join(dataDir, "memory");
   const publicDir = options.publicDir || path.join(rootDir, "public");
   const piFactory = options.piFactory || ((opts) => new PiClient(opts));
   const collector = options.collector || collectNews;
@@ -372,8 +373,30 @@ export function createApp(options = {}) {
   const autoStartScheduler = options.autoStartScheduler !== false;
 
   let cfg = loadConfig(configPath);
-  const store = new Store(dataDir, memoryDir);
+  const memoryDirFor = (config) => (config?.memory?.shared === false ? privateMemoryDir : sharedMemoryDir);
+  const store = new Store(dataDir, memoryDirFor(cfg));
   const uploadsDir = path.join(dataDir, "uploads");
+
+  // Alterna a pasta da memória conforme a escolha do usuário. Ao sair do modo
+  // compartilhado, copia o conteúdo atual para a pasta privada se ela ainda
+  // estiver vazia, para o bot não perder a memória; ao voltar, usa a memória do Pi
+  // sem sobrescrever o que o Pi gravou lá e sem apagar a cópia privada.
+  function applyMemorySharing(wasShared, willShare) {
+    if (wasShared === willShare) return;
+    if (willShare) {
+      store.setMemoryDir(sharedMemoryDir);
+      logActivity("memory", "Memória voltou a ser compartilhada com o Pi");
+    } else {
+      const current = store.readMemory();
+      store.setMemoryDir(privateMemoryDir);
+      const priv = store.readMemory();
+      if (!priv.main.trim() && !priv.temp.trim() && (current.main.trim() || current.temp.trim())) {
+        store.writeMemory({ main: current.main, temp: current.temp, reason: "cópia para a memória privada do OPIN BOT" });
+      }
+      logActivity("memory", "Memória passou a ser privada do OPIN BOT");
+    }
+    broadcast("memory_updated", { updatedAt: store.state.meta.memoryUpdatedAt || null });
+  }
   const UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
   const bot = { status: "ocioso", activity: "" };
@@ -2543,6 +2566,7 @@ export function createApp(options = {}) {
       }
       const previous = cfg;
       cfg = saveConfig(configPath, deepMerge(cfg, body));
+      applyMemorySharing(previous.memory?.shared !== false, cfg.memory?.shared !== false);
       const chatChanged = JSON.stringify(cfg.model.chat) !== JSON.stringify(previous.model.chat);
       const effortChanged = cfg.model.effort !== previous.model.effort;
       const personaChanged = JSON.stringify(cfg.persona) !== JSON.stringify(previous.persona);

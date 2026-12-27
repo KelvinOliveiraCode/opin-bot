@@ -1340,7 +1340,10 @@ function renderMemory() {
   setVal("memory-temp", splitMemoryMarker(state.memory.temp, MEMORY_TEMP_MARKER).body);
   var cfg = state.config || {};
   var auto = !(cfg.memory && cfg.memory.autoUpdate === false);
+  var shared = !(cfg.memory && cfg.memory.shared === false);
   var text = "A conversa principal e as paralelas usam esta memória.";
+  if (shared) text += " Ela está compartilhada com o Pi (~/.pi/agent).";
+  else text += " Ela é privada do OPIN BOT (data/memory) e não é compartilhada com o Pi.";
   if (auto) text += " O modelo de fundo revisa e incrementa o conteúdo depois de cada resposta.";
   else text += " A revisão automática pelo modelo de fundo está desligada.";
   if (state.memoryUpdatedAt) text += " Última revisão automática em " + formatDate(state.memoryUpdatedAt) + ".";
@@ -1351,7 +1354,7 @@ function renderMemory() {
   if (pathEl) {
     pathEl.textContent = files.main || files.temp
       ? "Principal: " + (files.main || "(indisponível)") + "\nTemporária: " + (files.temp || "(indisponível)")
-      : "Arquivos em ~/.pi/agent";
+      : "Caminhos da memória indisponíveis";
   }
   var rawEl = byId("memory-raw-content");
   if (rawEl && state.memory) {
@@ -2172,6 +2175,10 @@ function renderConfig() {
   var auto = byId("config-memory-auto");
   if (auto && document.activeElement !== auto) {
     auto.checked = !(cfg.memory && cfg.memory.autoUpdate === false);
+  }
+  var sharedBox = byId("config-memory-shared");
+  if (sharedBox && document.activeElement !== sharedBox) {
+    sharedBox.checked = !(cfg.memory && cfg.memory.shared === false);
   }
 
   var persona = cfg.persona || {};
@@ -3882,7 +3889,7 @@ function setup() {
   byId("config-memory-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var fb = byId("config-memory-feedback");
-    postJSON("/api/config", { memory: { autoUpdate: byId("config-memory-auto").checked } })
+    postJSON("/api/config", { memory: { autoUpdate: byId("config-memory-auto").checked, shared: byId("config-memory-shared").checked } })
       .then(function () {
         setFeedback(fb, "Preferência salva");
         return refreshState();

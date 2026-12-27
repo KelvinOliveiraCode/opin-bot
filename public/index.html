@@ -804,6 +804,12 @@
                   <span>Revisar a memória depois de cada resposta</span>
                 </label>
                 <p class="hint">O modelo de fundo lê a memória atual e a última troca de mensagens, e grava uma versão incrementada em memory.md e memorytemp.md.</p>
+                <p class="field-label">Compartilhamento com o Pi</p>
+                <label class="check" for="config-memory-shared">
+                  <input type="checkbox" id="config-memory-shared">
+                  <span>Compartilhar a memória com o Pi</span>
+                </label>
+                <p class="hint">Ligado, memory.md e memorytemp.md ficam em ~/.pi/agent e o Pi usa a mesma memória. Desligado, ficam em data/memory, privados do OPIN BOT. Ao desligar, o conteúdo atual é copiado para a pasta privada e as próximas revisões não vão para o Pi.</p>
                 <div class="row">
                   <button type="submit" class="btn primary">Salvar memória</button>
                   <span class="feedback" id="config-memory-feedback" role="status" aria-live="polite"></span>

@@ -40,7 +40,7 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 | --- | --- |
 | `server.mjs` | HTTP daemon on 127.0.0.1, REST routes, SSE on `/api/events`, chat, memory, research, routine, orchestration and goal queues, scheduler, remote auth, notifications, uploads and providers |
 | `lib/config.mjs` | defaults, validation, saving and remote token generation |
-| `lib/store.mjs` | state in `data\state.json`, uploads, notifications and read and write of `~\.pi\agent\memory.md` and `memorytemp.md` |
+| `lib/store.mjs` | state in `data\state.json`, uploads, notifications and read and write of `memory.md` and `memorytemp.md` in `~\.pi\agent` (shared with Pi) or in `data\memory` (private to the bot) |
 | `lib/pi.mjs` | Pi RPC client over a child process, streaming, session per conversation, token usage and model catalog |
 | `lib/router.mjs` | model attempts, cost calculation and budget decision |
 | `lib/sandbox.mjs` | research hard cap and URL validation |
@@ -60,10 +60,10 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 2. Approvals: external actions proposed by the bot arrive as pending. The kinds are `site.add`, `reminder.add`, `task.add`, `browser.open`, `browser.submit` and `file.write`. The Approvals view lets you approve or deny, optionally remembering the decision as a permanent rule. Rules approve or deny matching actions on their own, and every decision goes to the audit log. Routes: `POST /api/approvals`, `POST /api/approvals/:id`, `GET/POST /api/rules`, `DELETE /api/rules/:id`, `GET /api/audit`.
 3. Goals: besides progress, completion, archiving and deletion, each goal can run a background cycle. The model receives the goal, proposes one action in a closed format (`task.add`, `reminder.add`, `research`, `browser.open`, `browser.submit` or `note`), the server validates the reply, records the day's attempt and sends the action through approval, never directly. An invalid reply never becomes an action. Routes: `POST /api/goals`, `PATCH/DELETE /api/goals/:id`.
 4. Questions: the bot can open a question with options and free text. It stays pending in the chat and the view until answered or canceled, and the answer enters the conversation history. Routes: `POST /api/questions`, `POST /api/questions/:id/answer`, `POST /api/questions/:id/cancel`.
-5. Memory: after each reply, the background model (`model.background`) reviews `memory.md` and `memorytemp.md`, preserving the markers, and saves the result. The Memory view lets you edit both texts by hand, search the current content and history, forget a term, restore a version, see the latest revisions and promote the temporary memory into the main one. Routes: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
+5. Memory: after each reply, the background model (`model.background`) reviews `memory.md` and `memorytemp.md`, preserving the markers, and saves the result. The Memory view lets you edit both texts by hand, search the current content and history, forget a term, restore a version, see the latest revisions and promote the temporary memory into the main one. Under Configurações, Memória, the `memory.shared` switch chooses whether the files live in `~/.pi/agent` (shared with Pi, the default) or in `data/memory` (private to OPIN BOT); when turned off, the current content is copied to the private folder and later revisions no longer go to Pi. Routes: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
 6. News and feeds: the News view searches with the configured prompt and shows each item with its image and summary extracted from the source page, and lets you save or dismiss it. `news.sourceMode` toggles `auto` (Google News with fallback to the default feeds) and `custom` (only active RSS feeds); the default is `auto`. Feeds can be added, enabled, disabled and deleted; G1 and Hacker News start enabled. Multiple times live in `news.times`. Routes: `POST/PATCH/DELETE /api/feeds`, `POST /api/news/item/:id` with `save` or `hide`, `POST /api/news/refresh`.
 7. Background research: the Research view launches a read-only query that checks the news sources and the manually registered sites, reads excerpts of public pages and delivers a report in the main chat with a card and a Markdown artifact. If a source is not yet registered in Sites, the bot proposes adding it as an approval. Routes: `POST /api/research`, `DELETE /api/research/:id`.
-8. Brief, proactivity and active mode: the brief gathers news, goals, open tasks and reminders and is delivered to the chat at the times in `briefing.times`, respecting quiet hours and the daily interruption cap. The clock button at the top of the chat toggles active mode (`proactivity.active`): when on, the scheduler runs periodic check-ins every `proactivity.intervalMinutes`, silent during quiet hours. Controls, "Deliver brief now" and the "Test now" check-in button live under Configurações, Proatividade. Routes: `POST /api/briefing/run`, `POST /api/presence`, `POST /api/presence/run`.
+8. Brief, proactivity and active mode: the brief gathers news, goals, open tasks and reminders and is delivered to the chat at the times in `briefing.times`, respecting quiet hours and the daily interruption cap. The brief (`briefing.enabled`) and active mode (`proactivity.active`) start on by default. The clock button at the top of the chat toggles active mode: when on, the scheduler runs periodic check-ins every `proactivity.intervalMinutes`, silent during quiet hours. Controls, "Deliver brief now" and the "Test now" check-in button live under Configurações, Proatividade. Routes: `POST /api/briefing/run`, `POST /api/presence`, `POST /api/presence/run`.
 9. Routines: each routine has title, instruction, time and weekdays. The scheduler runs it once a day with the background model, delivers the summary to the chat and allows on-demand runs. Routes: `POST/PATCH/DELETE /api/routines`, `POST /api/routines/:id/run`.
 10. Experts: 12 default experts, including Geral (`exp_geral`), the default for every chat and not deletable, plus Pesquisador, Programador, Redator, Revisor, Planejador, Analista de dados, Professor, Tradutor, Criativo, Conselheiro and Debugger. The selected expert appends its instructions to the persona; deleting an expert in use returns the chat to Geral. The "Orchestrate experts" button asks several experts and joins the answers in a card with an artifact. Routes: `POST/PATCH/DELETE /api/experts`, `POST /api/orchestrate`.
 11. Tasks, goals and ideas: goals accept progress, completion, archiving and deletion; ideas can be accepted or dismissed; tasks can be completed or deleted. Goals, ideas, tasks and reminders can be linked to the chat where they were born. Chat replies offer actions to turn them into a goal, idea, task or artifact.
@@ -88,11 +88,11 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 3. `model.fallbacks` lists fallback models in attempt order; `model.prices` stores input and output price per million tokens per `provider/model`; `model.dailyCapUsd` is the optional daily cap, default `0` (disabled); `model.effort` accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` (default `medium`).
 4. `persona.name`, `persona.language`, `persona.tone` and `persona.guidelines` build the system prompt.
 5. `news.prompt`, `news.interests`, `news.sourceMode` (`auto` or `custom`), `news.times`, `news.enabled` and `news.limit` control the daily news collection; `news.at` is accepted as a single time and mirrors the first item of `news.times`.
-6. `briefing.enabled` and `briefing.times` control the brief; `briefing.at` is accepted as a single time; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` and `proactivity.dailyCap` control interruption level, quiet hours, active mode, check-in interval and the brief cap.
+6. `briefing.enabled` and `briefing.times` control the brief; `briefing.at` is accepted as a single time; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` and `proactivity.dailyCap` control interruption level, quiet hours, active mode, check-in interval and the brief cap. `briefing.enabled` and `proactivity.active` start on by default and only turn off with an explicit `false`.
 7. `sandbox.researchEnabled`, `sandbox.tools`, `sandbox.maxFetchBytes` and `sandbox.timeoutMs` control background research and the chat tools.
 8. `browser.profile`, `browser.relayUrl` and `browser.approveSubmit` control the browser relay client.
 9. `remote.enabled` and `remote.token` control the API token.
-10. `memory.autoUpdate` toggles automatic memory review.
+10. `memory.autoUpdate` toggles automatic memory review; `memory.shared` (default `true`) chooses whether memory is shared with Pi in `~/.pi/agent` or kept private in `data/memory`.
 11. `ui.theme` accepts `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` or `contraste`; `ui.accent` accepts `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` or `ciano`.
 12. Providers and models live in `~/.pi/agent/models.json`; OPIN BOT reads and writes that file from the panel without ever returning the full key.
 
@@ -102,13 +102,13 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-That is 128 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 130 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-The full suite is `node --test`, 132 tests when the provider is available.
+The full suite is `node --test`, 134 tests when the provider is available.
 
 ## Structure
 
@@ -128,7 +128,7 @@ The full suite is `node --test`, 132 tests when the provider is available.
 │   ├── research.mjs     background research
 │   ├── router.mjs       model fallback and cost
 │   ├── sandbox.mjs      research cap and URL validation
-│   └── store.mjs        state in data/state.json and Pi memory
+│   └── store.mjs        state in data/state.json and memory (Pi-shared or private)
 ├── public/              index.html, app.js, styles.css, logo.svg and favicon.svg, no build
 ├── scripts/
 │   ├── launcher/        C# source for OPIN BOT.exe

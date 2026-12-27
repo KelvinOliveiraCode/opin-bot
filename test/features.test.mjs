@@ -907,6 +907,24 @@ test("teto diario de custo e opcional e vem desligado por padrao", () => {
   assert.equal(clampConfig({ model: { dailyCapUsd: 1 } }).model.dailyCapUsd, 1);
 });
 
+test("bot proativo, ativo e com brief ligados por padrao; memoria compartilhada com o Pi por padrao", () => {
+  const cfg = clampConfig({});
+  assert.equal(DEFAULT_CONFIG.proactivity.active, true);
+  assert.equal(DEFAULT_CONFIG.briefing.enabled, true);
+  assert.equal(DEFAULT_CONFIG.memory.shared, true);
+  assert.equal(cfg.proactivity.active, true);
+  assert.equal(cfg.briefing.enabled, true);
+  assert.equal(cfg.memory.shared, true);
+  const off = clampConfig({
+    proactivity: { active: false },
+    briefing: { enabled: false },
+    memory: { shared: false }
+  });
+  assert.equal(off.proactivity.active, false);
+  assert.equal(off.briefing.enabled, false);
+  assert.equal(off.memory.shared, false);
+});
+
 test("provedores: CRUD em models.json, chave mascarada e cache de modelos invalidado", async () => {
   const setup = tempSetup();
   const providersPath = path.join(setup.dir, "models.json");
