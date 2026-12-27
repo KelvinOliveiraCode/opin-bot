@@ -137,17 +137,6 @@ The full suite is `node --test`, 117 tests when the provider is available.
 └── package.json
 ~~~
 
-## Known limits
-
-1. The browser depends on a compatible local relay at `browser.relayUrl`; the relay is not part of this repository.
-2. Research reads public pages without login and without running JavaScript. Script or session dependent pages may render little text.
-3. Automatic review saves `main` and `temp` without promoting temporary content to the main memory; that curation is done by hand in the Memory view.
-4. Deleting a parallel chat removes the history in the bot but not the Pi session file in `~\.pi\agent\sessions`.
-5. Sites added by hand are stored and become an approval suggestion when they show up in research; search does not yet use the whole list as a source.
-6. Gmail, social networks, Telegram and shopping are not connected yet.
-7. Remote access protects the API, but the server stays on `127.0.0.1`; another device needs a tunnel or reverse proxy.
-8. Chat depends on Pi being installed with provider credentials; without that the server starts, the interface opens and chat replies with the engine failure notice.
-
 ## License
 
 This repository has no license file. The code is public for reading and reference.
