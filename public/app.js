@@ -64,6 +64,24 @@ var ACCENTS = [
   { id: "ciano", label: "Ciano", color: "#1a8fa3" }
 ];
 
+var MASCOTS = [
+  { id: "antena", label: "Antena" },
+  { id: "foguete", label: "Foguete" },
+  { id: "olho", label: "Olho" },
+  { id: "nucleo", label: "Núcleo" },
+  { id: "coroa", label: "Coroa" },
+  { id: "brasa", label: "Brasa" }
+];
+
+var MASCOT_SHAPES = {
+  antena: '<line x1="32" y1="18" x2="32" y2="9" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/><circle class="mascot-antenna" cx="32" cy="7" r="4" fill="var(--accent-text)"/><rect x="7" y="16" width="50" height="43" rx="16" fill="var(--accent)"/><rect class="mascot-eye" x="21" y="31" width="7" height="12" rx="3.5" fill="var(--on-accent)"/><rect class="mascot-eye" x="36" y="31" width="7" height="12" rx="3.5" fill="var(--on-accent)"/><path d="M26 46c3.4 3 8.6 3 12 0" fill="none" stroke="var(--on-accent)" stroke-width="3.5" stroke-linecap="round"/>',
+  foguete: '<path d="M32 4c9 8 13 18 13 28 0 8-4 16-13 25-9-9-13-17-13-25 0-10 4-20 13-28z" fill="var(--accent)"/><circle cx="32" cy="26" r="8" fill="var(--on-accent)"/><circle class="mascot-eye" cx="29" cy="26" r="2.4" fill="var(--accent)"/><circle class="mascot-eye" cx="35" cy="26" r="2.4" fill="var(--accent)"/><path d="M24 53l8 7 8-7" fill="none" stroke="var(--accent-text)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>',
+  olho: '<ellipse cx="32" cy="32" rx="27" ry="19" fill="var(--accent)"/><circle cx="32" cy="32" r="12" fill="var(--on-accent)"/><circle class="mascot-eye" cx="32" cy="32" r="6" fill="var(--accent)"/><circle cx="34.5" cy="29.5" r="2" fill="var(--on-accent)"/>',
+  nucleo: '<ellipse cx="32" cy="32" rx="28" ry="9" fill="none" stroke="var(--accent-text)" stroke-width="3" transform="rotate(-25 32 32)"/><circle cx="32" cy="32" r="18" fill="var(--accent)"/><circle class="mascot-antenna" cx="54" cy="22" r="4" fill="var(--accent-text)"/><rect class="mascot-eye" x="25" y="27" width="5" height="10" rx="2.5" fill="var(--on-accent)"/><rect class="mascot-eye" x="34" y="27" width="5" height="10" rx="2.5" fill="var(--on-accent)"/>',
+  coroa: '<path d="M12 24l6 12 8-16 6 12 6-12 8 16 6-12v24a8 8 0 0 1-8 8H20a8 8 0 0 1-8-8z" fill="var(--accent)"/><rect class="mascot-eye" x="23" y="36" width="6" height="10" rx="3" fill="var(--on-accent)"/><rect class="mascot-eye" x="35" y="36" width="6" height="10" rx="3" fill="var(--on-accent)"/>',
+  brasa: '<path d="M32 4c5 10 14 15 14 28 0 13-7 24-14 28-7-4-14-11-14-24 0-8 4-12 6-18 3 4 4 6 6 8 1-8 1-14 2-22z" fill="var(--accent)"/><rect class="mascot-eye" x="24" y="32" width="5" height="10" rx="2.5" fill="var(--on-accent)"/><rect class="mascot-eye" x="35" y="32" width="5" height="10" rx="2.5" fill="var(--on-accent)"/><path d="M27 47c3 3 7 3 10 0" fill="none" stroke="var(--on-accent)" stroke-width="3" stroke-linecap="round"/>'
+};
+
 var THEME_BG = {
   claro: "#f4f3f0",
   escuro: "#1b1b1d",
@@ -218,6 +236,56 @@ function applyTheme(mode, accent) {
   } catch (e) {}
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", THEME_BG[effective] || (effective === "claro" ? "#f4f3f0" : "#1b1b1d"));
+}
+
+function mascotShape(kind) {
+  return MASCOT_SHAPES[kind] || MASCOT_SHAPES.antena;
+}
+
+function applyMascot(kind) {
+  var current = state && state.config && state.config.ui ? state.config.ui.mascot : "";
+  var id = MASCOT_SHAPES[kind] ? kind : MASCOT_SHAPES[current] ? current : "antena";
+  var nodes = document.querySelectorAll(".mascot-svg");
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    if (node.getAttribute("data-mascot") === id) continue;
+    node.setAttribute("data-mascot", id);
+    node.innerHTML = mascotShape(id);
+  }
+}
+
+function chooseMascot(kind) {
+  applyMascot(kind);
+  syncMascotControls(kind);
+  postJSON("/api/config", { ui: { mascot: kind } })
+    .then(function () { return refreshState(); })
+    .catch(function () {
+      setFeedback(byId("mascot-feedback"), "Não foi possível salvar a aparência", true);
+      refreshState();
+    });
+}
+
+function syncMascotControls(forced) {
+  var grid = byId("mascot-grid");
+  if (!grid) return;
+  var ui = (state && state.config && state.config.ui) || {};
+  var active = forced || ui.mascot || "antena";
+  grid.textContent = "";
+  MASCOTS.forEach(function (item) {
+    var b = el("button", "theme-option mascot-option");
+    b.type = "button";
+    b.setAttribute("aria-pressed", item.id === active ? "true" : "false");
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 64 64");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.setAttribute("class", "mascot-preview");
+    svg.innerHTML = mascotShape(item.id);
+    b.appendChild(svg);
+    b.appendChild(el("span", null, item.label));
+    b.addEventListener("click", function () { chooseMascot(item.id); });
+    grid.appendChild(b);
+  });
 }
 
 function chooseTheme(mode, accent) {
@@ -438,6 +506,7 @@ function renderStatus() {
     return;
   }
   var busy = state.bot.status === "trabalhando";
+  document.title = (state.bot && state.bot.name ? state.bot.name : "OPIN BOT") + " · OPIN BOT";
   statusEl.textContent = busy && state.bot.activity ? state.bot.activity : (state.bot.status || "ocioso");
   statusEl.classList.toggle("busy", busy);
   statusEl.title = busy ? (state.bot.activity || state.bot.status || "") : "";
@@ -499,7 +568,23 @@ function renderChat() {
       empty.appendChild(wrap);
     }
     empty.appendChild(el("p", "empty-title", "Como posso ajudar?"));
-    empty.appendChild(el("p", "hint", "Escreva abaixo. As conversas paralelas ficam no botão do título, dividem a mesma memória e continuam de onde pararam."));
+    empty.appendChild(el("p", "hint", "Escreva abaixo. O bot também muda o próprio OPIN BOT pelo chat e as conversas paralelas ficam no botão do título."));
+    var chips = el("div", "quick-chips");
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", "Pedidos rápidos para o bot");
+    [
+      "Troque o tema para claro e a cor para verde",
+      "Busque as principais notícias de agora",
+      "Troque sua aparência para foguete",
+      "Mude seu nome para Zeca",
+      "Crie uma meta para esta semana"
+    ].forEach(function (text) {
+      var chip = el("button", "quick-chip", text);
+      chip.type = "button";
+      chip.addEventListener("click", function () { sendChat(text); });
+      chips.appendChild(chip);
+    });
+    empty.appendChild(chips);
     log.appendChild(empty);
   }
 
@@ -517,6 +602,7 @@ function renderChat() {
     if (m.reasoning) row.appendChild(reasoningBlock(m.reasoning));
     row.appendChild(el("div", "bubble assistant", m.text));
     if (m.card) row.appendChild(renderCard(m.card, m));
+    if (Array.isArray(m.chatActions) && m.chatActions.length) row.appendChild(renderChatActions(m.chatActions));
     var actions = el("div", "msg-actions");
     actions.appendChild(messageActionButton("Copiar", function () { copyText(m.text, this); }));
     if (m.artifactId) {
@@ -597,6 +683,22 @@ function messageActionButton(label, fn) {
     }
   });
   return b;
+}
+
+function renderChatActions(list) {
+  var box = el("div", "card action-card");
+  var okCount = list.filter(function (item) { return item && item.ok; }).length;
+  box.appendChild(el("p", "card-title", okCount ? "Alterações aplicadas no OPIN BOT" : "Alterações não aplicadas"));
+  var ul = el("ul", "action-list");
+  list.forEach(function (item) {
+    var li = el("li", item && item.ok ? "action-ok" : "action-fail");
+    li.appendChild(el("strong", null, (item && item.label) || "Ação"));
+    var detail = item && item.detalhe ? String(item.detalhe) : "";
+    if (detail) li.appendChild(el("span", "action-detail", detail));
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+  return box;
 }
 
 function renderCard(card, m) {
@@ -2223,6 +2325,7 @@ function renderConfig() {
   setVal("remote-token", remote.token || "");
 
   renderCostForm();
+  syncMascotControls();
 
   var effortSel = byId("model-effort");
   if (effortSel && document.activeElement !== effortSel && !modelFormDirty) {
@@ -3441,6 +3544,7 @@ function submitArtifactForm() {
 function render() {
   if (!state) return;
   renderStatus();
+  applyMascot();
   renderNotifications();
   renderAttachments();
   renderChat();
@@ -3512,6 +3616,14 @@ function connectEvents() {
     var convId = data.conversationId || "main";
     delete pending[convId];
     if (convId === activeConversationId) renderChat();
+  });
+
+  source.addEventListener("ui_command", function (ev) {
+    var data = {};
+    try {
+      data = JSON.parse(ev.data) || {};
+    } catch (e) {}
+    if (data.view) switchView(data.view);
   });
 
   source.addEventListener("memory_updated", function () { refreshState(); });

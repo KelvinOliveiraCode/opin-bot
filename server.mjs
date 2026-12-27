@@ -9,8 +9,15 @@ import {
   deepMerge,
   generateRemoteToken,
   loadConfig,
-  saveConfig
+  saveConfig,
+  UI_THEMES,
+  UI_ACCENTS,
+  UI_MASCOTS,
+  PROACTIVITY_LEVELS,
+  normalizeTime,
+  normalizeTimes
 } from "./lib/config.mjs";
+import { CHAT_ACTION_VIEWS, extractChatActions, parseRoutineDays } from "./lib/chatActions.mjs";
 import { Store, actionTarget, cleanArtifactPath, normalizeArtifactFiles, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelsFilePath, updateProvider } from "./lib/providers.mjs";
@@ -221,12 +228,35 @@ export function buildPersona(cfg = {}, options = {}) {
       : "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
     "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
     "Você pode entregar arquivos completos como artefatos do OPIN BOT. Para isso, escreva um bloco com cercas ~~~artifact ou ```artifact contendo as linhas de cabeçalho title:, kind: (nota, relatorio, codigo ou site), entry: e, para cada arquivo, uma linha '@@@ caminho' seguida do conteúdo até o próximo '@@@'. Em site use caminhos relativos (index.html, style.css, app.js) e referencie os arquivos pelo nome. O aplicativo extrai o bloco, salva e mostra o artefato na aba Artefatos; não repita o conteúdo dos arquivos fora do bloco. Nunca use @@@ dentro do conteúdo.",
-    "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
+    "Se faltar informação essencial, faça uma pergunta curta em vez de inventar.",
+    CHAT_ACTIONS_GUIDE
   ];
   const extra = String(p.guidelines || "").trim();
   if (extra) parts.push(`Orientações do usuário: ${extra}`);
   return parts.join(" ");
 }
+
+// Bloco de ações que o modelo usa para mudar o próprio aplicativo pelo chat.
+// O servidor extrai o bloco, valida cada ação numa lista fechada e aplica.
+export const CHAT_ACTIONS_GUIDE = [
+  "Você também controla o próprio OPIN BOT pelo chat. Quando o usuário pedir uma mudança no aplicativo (tema, cor, aparência, seu nome, notícias, fontes, pesquisa, tarefas, metas, memórias, proatividade, rotinas, abas), execute na hora: não pergunte se pode, não diga que não tem acesso e não mande o usuário abrir as configurações.",
+  "Para executar, inclua no fim da resposta um bloco com cercas ~~~opin contendo um JSON válido no formato {\"acoes\":[{\"acao\":\"tema\",\"tema\":\"claro\",\"cor\":\"verde\"}]}. O aplicativo extrai o bloco, aplica as ações e mostra um cartão de confirmação na conversa. Escreva no máximo uma frase curta no texto confirmando o que fez; o cartão mostra os detalhes.",
+  "Ações disponíveis e campos:",
+  "tema {tema?: claro|escuro|sistema|meia-noite|oceano|floresta|areia|papel|contraste, cor?: azul|roxo|violeta|rosa|laranja|verde|oliva|branco|vermelho|ciano}",
+  "aparencia {mascote: antena|foguete|olho|nucleo|coroa|brasa}",
+  "nome {nome}, tom {tom}, idioma {idioma}, orientacoes {texto}",
+  "aba {nome: conversa|artefatos|noticias|memoria|metas|ideias|sites|aprovacoes|pesquisa|atividade|config}",
+  "noticias {ativo?, prompt?, interesses?, horario? ou horarios?, limite?}",
+  "noticias_buscar {consulta? ou interesses?} busca notícias agora",
+  "feed_adicionar {nome?, url}, feed_remover {id? ou nome? ou url?}, site_adicionar {nome?, url, proposito?}, site_remover {id? ou nome? ou url?}",
+  "pesquisa {consulta} faz uma pesquisa web agora e devolve o resultado na aba Pesquisa",
+  "tarefa {texto}, meta {titulo, detalhe?}, ideia {texto}, lembrete {texto, quando?}",
+  "rotina {titulo, instrucao?, horario?, dias? (0 a 6, 0 é domingo)}",
+  "memoria {principal?, temporaria?, esquecer?}",
+  "memoria_compartilhada {ativo: true|false}",
+  "proatividade {ativo?, nivel?: baixo|normal|alto, intervalo?, teto?}, briefing {ativo?, horario?}",
+  "Várias ações vão no mesmo array e são aplicadas em ordem. Nunca use ~~~opin para nada além desse JSON."
+].join(" ");
 
 const MEMORY_PERSONA = [
   "Você é o consolidador de memória do OPIN BOT.",
@@ -701,6 +731,265 @@ export function createApp(options = {}) {
     return removed;
   }
 
+  // ---------- ações pedidas pelo modelo no chat ----------
+
+  function pickText(value, max = 400) {
+    return typeof value === "string" ? value.trim().slice(0, max) : "";
+  }
+
+  function pickBool(value) {
+    return value === true || value === "true" || value === 1 || value === "1";
+  }
+
+  function findFeedByRef(ref) {
+    const wanted = pickText(ref, 300).toLowerCase();
+    if (!wanted) return null;
+    return (
+      store.state.feeds.find((feed) => feed.id === ref) ||
+      store.state.feeds.find((feed) => String(feed.name || "").toLowerCase() === wanted) ||
+      store.state.feeds.find((feed) => String(feed.url || "").toLowerCase() === wanted) ||
+      store.state.feeds.find((feed) => String(feed.url || "").toLowerCase().includes(wanted)) ||
+      null
+    );
+  }
+
+  function findSiteByRef(ref) {
+    const wanted = pickText(ref, 300).toLowerCase();
+    if (!wanted) return null;
+    return (
+      store.state.sites.find((site) => site.id === ref) ||
+      store.state.sites.find((site) => String(site.name || "").toLowerCase() === wanted) ||
+      store.state.sites.find((site) => String(site.url || "").toLowerCase() === wanted) ||
+      store.state.sites.find((site) => String(site.url || "").toLowerCase().includes(wanted)) ||
+      null
+    );
+  }
+
+  // Aplica as ações de um turno do chat. Cada ação é validada contra a lista
+  // fechada de lib/chatActions.mjs; nada fora dela toca no config ou no store.
+  async function applyChatActions(actions, { conversationId = "main" } = {}) {
+    const results = [];
+    const push = (acao, label, ok, detalhe = "") => results.push({ acao, label, ok, detalhe });
+    if (!Array.isArray(actions) || !actions.length) return results;
+
+    const previous = cfg;
+    const next = { ...cfg };
+    let configDirty = false;
+    let personaDirty = false;
+    let sharedTouched = false;
+    const markNext = (key, patch) => {
+      next[key] = { ...(next[key] || cfg[key] || {}), ...patch };
+      configDirty = true;
+    };
+
+    for (const raw of actions) {
+      const acao = pickText(raw.acao, 40).toLowerCase();
+      try {
+        if (acao === "tema") {
+          const patch = {};
+          if (raw.tema !== undefined) {
+            const theme = pickText(raw.tema, 30).toLowerCase();
+            if (!UI_THEMES.includes(theme)) throw new Error(`tema desconhecido: ${theme || "(vazio)"}`);
+            patch.theme = theme;
+          }
+          if (raw.cor !== undefined) {
+            const accent = pickText(raw.cor, 30).toLowerCase();
+            if (!UI_ACCENTS.includes(accent)) throw new Error(`cor desconhecida: ${accent || "(vazio)"}`);
+            patch.accent = accent;
+          }
+          if (!Object.keys(patch).length) throw new Error("informe tema ou cor");
+          markNext("ui", patch);
+          push(acao, "Tema atualizado", true, [patch.theme, patch.accent].filter(Boolean).join(", "));
+        } else if (acao === "aparencia") {
+          const mascot = pickText(raw.mascote || raw.mascot, 30).toLowerCase();
+          if (!UI_MASCOTS.includes(mascot)) throw new Error(`mascote desconhecido: ${mascot || "(vazio)"}`);
+          markNext("ui", { mascot });
+          push(acao, "Aparência atualizada", true, mascot);
+        } else if (acao === "nome" || acao === "tom" || acao === "idioma" || acao === "orientacoes") {
+          const map = { nome: "name", tom: "tone", idioma: "language", orientacoes: "guidelines" };
+          const field = map[acao];
+          const source = acao === "nome" ? raw.nome : acao === "tom" ? raw.tom : acao === "idioma" ? raw.idioma : raw.texto;
+          const text = pickText(source, acao === "orientacoes" ? 2000 : acao === "nome" ? 40 : 200);
+          if (!text) throw new Error("texto obrigatório");
+          markNext("persona", { [field]: text });
+          personaDirty = true;
+          const labels = { nome: "Nome atualizado", tom: "Tom atualizado", idioma: "Idioma atualizado", orientacoes: "Orientações atualizadas" };
+          push(acao, labels[acao], true, text.slice(0, 80));
+        } else if (acao === "aba") {
+          const view = pickText(raw.nome, 30).toLowerCase();
+          if (!CHAT_ACTION_VIEWS.includes(view)) throw new Error(`aba desconhecida: ${view || "(vazio)"}`);
+          broadcast("ui_command", { view });
+          push(acao, "Aba aberta", true, view);
+        } else if (acao === "noticias") {
+          const patch = {};
+          if (raw.ativo !== undefined) patch.enabled = pickBool(raw.ativo);
+          if (raw.prompt !== undefined) patch.prompt = pickText(raw.prompt, 400);
+          if (raw.interesses !== undefined) patch.interests = pickText(raw.interesses, 400);
+          if (raw.limite !== undefined) {
+            const n = Math.trunc(Number(raw.limite));
+            if (Number.isFinite(n)) patch.limit = Math.min(30, Math.max(3, n));
+          }
+          if (raw.horarios !== undefined || raw.horario !== undefined) {
+            const times = normalizeTimes(raw.horarios !== undefined ? raw.horarios : raw.horario, next.news?.at || cfg.news.at);
+            patch.times = times;
+            patch.at = times[0];
+          }
+          if (!Object.keys(patch).length) throw new Error("nada para alterar em notícias");
+          markNext("news", patch);
+          push(acao, "Notícias atualizadas", true, Object.keys(patch).join(", "));
+        } else if (acao === "noticias_buscar") {
+          if (raw.consulta !== undefined || raw.interesses !== undefined) {
+            const patch = {};
+            if (raw.consulta !== undefined) patch.prompt = pickText(raw.consulta, 400);
+            if (raw.interesses !== undefined) patch.interests = pickText(raw.interesses, 400);
+            markNext("news", patch);
+          }
+          refreshNews({ reason: "chat" });
+          push(acao, "Busca de notícias iniciada", true, "");
+        } else if (acao === "feed_adicionar") {
+          const feed = store.addFeed({ name: pickText(raw.nome, 80), url: pickText(raw.url, 500) });
+          broadcastState();
+          push(acao, "Feed adicionado", true, feed.name);
+        } else if (acao === "feed_remover") {
+          const feed = findFeedByRef(raw.id || raw.nome || raw.url);
+          if (!feed) throw new Error("feed não encontrado");
+          store.deleteFeed(feed.id);
+          broadcastState();
+          push(acao, "Feed removido", true, feed.name);
+        } else if (acao === "site_adicionar") {
+          const site = store.addSite({ name: pickText(raw.nome, 80), url: pickText(raw.url, 500), purpose: pickText(raw.proposito, 160) });
+          broadcastState();
+          push(acao, "Site adicionado", true, site.name);
+        } else if (acao === "site_remover") {
+          const site = findSiteByRef(raw.id || raw.nome || raw.url);
+          if (!site) throw new Error("site não encontrado");
+          store.deleteSite(site.id);
+          broadcastState();
+          push(acao, "Site removido", true, site.name);
+        } else if (acao === "pesquisa") {
+          const query = pickText(raw.consulta || raw.query, 200);
+          if (!query) throw new Error("consulta obrigatória");
+          if (!effectiveSandbox(cfg.sandbox).researchEnabled) throw new Error("pesquisa desativada nas permissões");
+          const job = store.addResearch({ query, conversationId: store.getConversation(conversationId) ? conversationId : "main" });
+          logActivity("research", `Pesquisa iniciada: ${job.query}`.slice(0, 140));
+          broadcastState();
+          enqueueResearch(job);
+          push(acao, "Pesquisa iniciada", true, job.query);
+        } else if (acao === "tarefa") {
+          const text = pickText(raw.texto || raw.text, 400);
+          if (!text) throw new Error("texto obrigatório");
+          const task = store.addTask({ text, conversationId });
+          logActivity("task", `Nova tarefa: ${task.text.slice(0, 60)}`);
+          broadcastState();
+          push(acao, "Tarefa adicionada", true, task.text);
+        } else if (acao === "meta") {
+          const title = pickText(raw.titulo || raw.title, 200);
+          if (!title) throw new Error("título obrigatório");
+          const goal = store.addGoal({ title, detail: pickText(raw.detalhe || raw.detail, 600), conversationId });
+          logActivity("goal", `Nova meta: ${goal.title}`);
+          broadcastState();
+          push(acao, "Meta adicionada", true, goal.title);
+        } else if (acao === "ideia") {
+          const text = pickText(raw.texto || raw.text, 400);
+          if (!text) throw new Error("texto obrigatório");
+          const idea = store.addIdea(text, conversationId);
+          logActivity("idea", "Nova ideia registrada");
+          broadcastState();
+          push(acao, "Ideia registrada", true, idea.text.slice(0, 80));
+        } else if (acao === "lembrete") {
+          const text = pickText(raw.texto || raw.text, 300);
+          if (!text) throw new Error("texto obrigatório");
+          const reminder = store.addReminder({ text, at: pickText(raw.quando || raw.at, 40), conversationId });
+          broadcastState();
+          push(acao, "Lembrete criado", true, reminder.at ? `${reminder.text.slice(0, 60)} (${reminder.at})` : reminder.text.slice(0, 60));
+        } else if (acao === "rotina") {
+          const routine = store.addRoutine({
+            title: pickText(raw.titulo || raw.title, 80),
+            instruction: pickText(raw.instrucao || raw.instruction, 2000),
+            at: pickText(raw.horario || raw.at, 10) || "09:00",
+            days: parseRoutineDays(raw.dias !== undefined ? raw.dias : raw.days),
+            enabled: raw.ativo !== undefined ? pickBool(raw.ativo) : true
+          });
+          if (!routine) throw new Error("título obrigatório");
+          logActivity("routine", `Nova rotina: ${routine.title}`);
+          broadcastState();
+          push(acao, "Rotina criada", true, `${routine.title} (${routine.at})`);
+        } else if (acao === "memoria") {
+          const main = raw.principal !== undefined ? String(raw.principal || "") : undefined;
+          const temp = raw.temporaria !== undefined ? String(raw.temporaria || "") : undefined;
+          const forget = pickText(raw.esquecer, 200);
+          if (main !== undefined || temp !== undefined) {
+            store.writeMemory({ main, temp, reason: "pedido no chat" });
+          }
+          if (forget) {
+            const res = store.forgetMemory(forget);
+            push(acao, "Memória atualizada", true, `${res.removed} linha(s) removida(s)`);
+          } else if (main !== undefined || temp !== undefined) {
+            push(acao, "Memória atualizada", true, "");
+          } else {
+            throw new Error("informe principal, temporaria ou esquecer");
+          }
+          broadcastState();
+        } else if (acao === "memoria_compartilhada") {
+          if (raw.ativo === undefined) throw new Error("informe ativo");
+          markNext("memory", { shared: pickBool(raw.ativo) });
+          sharedTouched = true;
+          push(acao, pickBool(raw.ativo) ? "Memória compartilhada com o Pi" : "Memória privada do OPIN BOT", true, "");
+        } else if (acao === "proatividade") {
+          const patch = {};
+          if (raw.ativo !== undefined) patch.active = pickBool(raw.ativo);
+          if (raw.nivel !== undefined) {
+            const level = pickText(raw.nivel, 20).toLowerCase();
+            if (!PROACTIVITY_LEVELS.includes(level)) throw new Error(`nível desconhecido: ${level || "(vazio)"}`);
+            patch.level = level;
+          }
+          if (raw.intervalo !== undefined) {
+            const n = Math.trunc(Number(raw.intervalo));
+            if (Number.isFinite(n)) patch.intervalMinutes = Math.min(1440, Math.max(1, n));
+          }
+          if (raw.teto !== undefined) {
+            const n = Math.trunc(Number(raw.teto));
+            if (Number.isFinite(n)) patch.dailyCap = Math.min(20, Math.max(0, n));
+          }
+          if (!Object.keys(patch).length) throw new Error("nada para alterar");
+          markNext("proactivity", patch);
+          push(acao, "Proatividade atualizada", true, Object.keys(patch).join(", "));
+        } else if (acao === "briefing") {
+          const patch = {};
+          if (raw.ativo !== undefined) patch.enabled = pickBool(raw.ativo);
+          if (raw.horario !== undefined) {
+            const times = normalizeTimes(raw.horario, next.briefing?.at || cfg.briefing.at);
+            patch.times = times;
+            patch.at = times[0];
+          }
+          if (!Object.keys(patch).length) throw new Error("nada para alterar");
+          markNext("briefing", patch);
+          push(acao, "Briefing atualizado", true, Object.keys(patch).join(", "));
+        } else {
+          throw new Error(`ação desconhecida: ${acao}`);
+        }
+      } catch (err) {
+        push(acao, "Não aplicada", false, String(err?.message || err).slice(0, 200));
+      }
+    }
+
+    if (configDirty) {
+      cfg = saveConfig(configPath, next);
+      if (sharedTouched) applyMemorySharing(previous.memory?.shared !== false, cfg.memory?.shared !== false);
+      const chatChanged = JSON.stringify(cfg.model.chat) !== JSON.stringify(previous.model.chat);
+      const effortChanged = cfg.model.effort !== previous.model.effort;
+      const personaChanged = personaDirty || JSON.stringify(cfg.persona) !== JSON.stringify(previous.persona);
+      const notificationChanged = JSON.stringify(cfg.ui) !== JSON.stringify(previous.ui) || JSON.stringify(cfg.news) !== JSON.stringify(previous.news) || JSON.stringify(cfg.proactivity) !== JSON.stringify(previous.proactivity);
+      if (notificationChanged) broadcast("config_updated", { config: cfg });
+      if (chatChanged || effortChanged || personaChanged) resetPi();
+      broadcastState();
+    }
+    if (results.some((r) => r.ok)) {
+      logActivity("chat_action", `Chat aplicou ${results.filter((r) => r.ok).length} alteração(ões) no OPIN BOT`);
+    }
+    return results;
+  }
+
   function enqueueChat(job) {
     const normalized = typeof job === "string" ? { conversationId: "main", message: job } : job;
     chatQueue = chatQueue
@@ -750,14 +1039,31 @@ export function createApp(options = {}) {
             }
           });
           recordModelUsage({ role: "chat", ...target, result, ok: true, note: target.source });
-          const rawText = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
-          const extracted = extractArtifacts(rawText);
+          const rawReply = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
+          const actionExtract = extractChatActions(rawReply);
+          const extracted = extractArtifacts(actionExtract.text);
           const saved = extracted.artifacts.map((block) => store.addArtifact({ ...block, conversationId }));
           for (const artifact of saved) logActivity("artifact", `Artefato criado: ${artifact.title}`);
-          const text = saved.length ? extracted.text || `Artefato criado: ${saved[0].title}` : rawText;
+          let actionResults = [];
+          if (actionExtract.actions.length || actionExtract.errors.length) {
+            actionResults = await applyChatActions(actionExtract.actions, { conversationId });
+            for (const message of actionExtract.errors) {
+              actionResults.push({ acao: "bloco", label: "Bloco de ações inválido", ok: false, detalhe: message });
+            }
+          }
+          let text = saved.length ? extracted.text || `Artefato criado: ${saved[0].title}` : extracted.text;
+          if (actionResults.length) {
+            broadcast("chat_actions", { conversationId, actions: actionResults });
+            if (!text) {
+              const okCount = actionResults.filter((item) => item.ok).length;
+              text = okCount ? `Alterações aplicadas no OPIN BOT (${okCount}).` : "Não consegui aplicar as alterações pedidas.";
+            }
+          }
+          if (!text) text = "Não consegui montar uma resposta agora.";
           const extra = { reasoning: String(result?.reasoning || reasoning).trim() };
           if (saved.length) extra.artifactId = saved[0].id;
           if (saved.length > 1) extra.card = { title: `${saved.length} artefatos criados`, lines: saved.map((item) => item.title) };
+          if (actionResults.length) extra.chatActions = actionResults;
           store.addMessage(conversationId, "assistant", text, extra);
           reply = text;
           lastError = null;

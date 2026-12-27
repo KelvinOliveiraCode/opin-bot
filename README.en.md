@@ -1,16 +1,48 @@
-# OPIN BOT, local personal assistant
+# OPIN BOT, your personal agentic assistant that runs entirely on your PC
 
 **English** · [Português do Brasil](README.md)
 
-Local daemon with its own web interface that uses Pi Coding Agent as the reasoning engine. It has a main chat and parallel chats, file-based memory, approvals with rules, goals that can advance on their own within limits, questions to the user, background research, routines, experts, daily news with images and summaries, notifications, attachments and clipboard paste, provider management, tasks, ideas and a record of the sites the bot uses. Pi in the terminal remains the coding agent; OPIN BOT is the layer around it.
+[![Download for Windows](https://img.shields.io/github/v/release/KelvinOliveiraCode/opin-bot?label=download%20windows)](https://github.com/KelvinOliveiraCode/opin-bot/releases/latest)
 
-Code: https://github.com/KelvinOliveiraCode/opin-bot
+OPIN BOT is a local AI agent with its own web interface: Pi Coding Agent is the reasoning engine and OPIN BOT is the body around it. It chats, runs native tools on your computer, keeps memory in plain files you can open and edit, researches the web, fetches news, creates routines, goals and artifacts, and even reconfigures itself through chat. No npm, no frontend build, no database: just Node 22 and Pi.
 
-Current state, decisions and open work live in `HANDOFF.md` (in Portuguese).
+Code: https://github.com/KelvinOliveiraCode/opin-bot  
+Current state, decisions and open work: `HANDOFF.md` (in Portuguese).
 
-## Access
+## Why OPIN BOT is different
 
-Requirements: Windows 10 or 11, Node 22 or newer, and Pi Coding Agent installed with at least one configured provider. OPIN BOT has no npm dependencies.
+Most "agentic" assistants today are rented chats: your conversation lives on someone else's server, memory disappears when the product changes, the interface is the same for everyone and the agent only sees what the vendor allows. There are also excellent terminal agents, but they stop at the terminal: no dashboard, no self-reviewed memory, no routines, news, goals, approvals, audit log or a voice of its own.
+
+OPIN BOT joins both worlds and adds what is missing:
+
+| Dimension | OPIN BOT | Typical cloud agentic chat | Typical terminal-only agent |
+| --- | --- | --- | --- |
+| Where it runs | On your PC, on `127.0.0.1`, as a local daemon | On the vendor's server | On your machine, no interface |
+| Data ownership | Yours: `config.json`, `data/` and readable memory files | The vendor | Yours |
+| Computer access | Native Pi tools in chat: reads, creates, edits files and runs commands | Closed box, limited connectors | Yes, but only through a command line |
+| Memory | Auto-reviewed by the background model, hand-editable, with history, restore and a mode shared with Pi | Opaque, tied to the product | Only what the model writes |
+| Autonomy | Active mode with check-ins, brief, routines, scheduled news, goals that advance on their own, all with a spending cap and quiet hours | Varies and limited by plan | Only when you open the terminal |
+| Risk control | Approvals with permanent rules, audit log and fine permissions | Opaque | Depends on each tool |
+| Interface | Own web UI, 9 themes, 10 colors, 6 bot looks, no build | Vendor default | None |
+| The bot edits itself via chat | Yes: theme, color, name, tone, look, news, sources, research, tasks, goals, memory, proactivity and more, with visible confirmation | No | No |
+| Models and cost | Any Pi provider, automatic fallback, per-model prices and a daily dollar cap | Locked to the vendor | Depends on the client |
+| Dependencies | Zero npm, zero database, zero build | N/A | Varies |
+| Windows install | Download the zip and double-click `OPIN BOT.exe` | Account and plan | Manual setup |
+| Extensibility | Everything in plain files: edit, version and extend freely | Closed | Open |
+
+In one sentence: OPIN BOT is the only assistant that talks to you, executes on your computer, runs memory and routine like an employee and still has an interface it personalizes itself when you ask.
+
+## Download and run on Windows
+
+Requirements: Windows 10 or 11, Node.js 22 or newer and Pi Coding Agent installed with at least one authenticated provider.
+
+1. Install Node (https://nodejs.org) and Pi: `npm install -g @earendil-works/pi-coding-agent`.
+2. Download the ready package from the releases page: https://github.com/KelvinOliveiraCode/opin-bot/releases/latest (file `OPIN-BOT-windows.zip`) or clone the repository.
+3. Extract the zip into any folder (for example `C:\Users\YourName\OPIN BOT`).
+4. Double-click `OPIN BOT.exe`. It checks whether the server is up, starts Node hidden when needed, waits for the server to answer and opens `http://127.0.0.1:4780` in your default browser.
+5. With the interface open, choose the chat and background provider and model under Configurações, Modelos. Provider credentials live in Pi, outside this folder.
+
+The executable works in the extracted folder or any nearby folder that has `server.mjs`. Without `config.json`, the server creates the file with defaults on first run. `scripts\setup.ps1` checks Node and Pi, creates `config.json` on first run and never touches the file after that:
 
 ~~~powershell
 git clone https://github.com/KelvinOliveiraCode/opin-bot.git
@@ -20,9 +52,7 @@ node server.mjs
 # http://127.0.0.1:4780
 ~~~
 
-`setup.ps1` checks Node and Pi, creates `config.json` with the defaults on first run and never touches the file after that. Without `config.json`, the server itself creates the file from the defaults in `lib/config.mjs`. With the interface open, choose the chat and background provider and model under Configurações, Modelos. Provider credentials live in Pi, outside this folder.
-
-In the project folder, `OPIN BOT.exe` checks whether the server is up, starts Node hidden when needed and opens the address in the default browser. It works from the project folder or the Desktop as long as it finds `server.mjs` nearby.
+Optional Windows services:
 
 ~~~powershell
 powershell -ExecutionPolicy Bypass -File scripts\install-start.ps1       # starts hidden at logon
@@ -30,16 +60,46 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-start.ps1    # remove
 powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1   # task that checks the server every 5 minutes and restarts it if it is down
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-watchdog.ps1 # removes the task
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1     # rebuilds OPIN BOT.exe
+powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1    # builds the release zip in dist/
 ~~~
 
 The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
+
+## The bot controls OPIN BOT itself through chat
+
+This is the capability that closes the loop: the same model that talks to you can change the application. Ask in plain Portuguese ("troque o tema para claro e a cor para verde", "mude seu nome para Zeca", "troque sua aparência para foguete", "busque notícias de IA agora", "adicione o feed do Hacker News", "crie uma meta para publicar o site", "pesquise sobre preços de GPUs usadas", "esqueça que eu moro em tal lugar", "desligue o modo ativo"). The model replies and includes a `~~~opin` fenced block containing an actions JSON. The server extracts the block, validates each action against a closed list, applies it to `config.json` and the state, and the conversation shows a confirmation card with what was done, item by item. Unknown action, invalid theme or broken JSON changes nothing and shows up as a failure in the card.
+
+Actions the chat understands today:
+
+| Action | Fields | What it does |
+| --- | --- | --- |
+| `tema` | `tema`, `cor` | Changes the theme (claro, escuro, sistema, meia-noite, oceano, floresta, areia, papel, contraste) and accent color (10 options) |
+| `aparencia` | `mascote` | Changes the bot's face: antena, foguete, olho, nucleo, coroa or brasa |
+| `nome` | `nome` | Changes the bot name, which becomes the page title and persona |
+| `tom` | `tom` | Changes the reply tone in the persona |
+| `idioma` | `idioma` | Changes the reply language in the persona |
+| `orientacoes` | `texto` | Replaces the extra persona guidelines |
+| `aba` | `nome` | Opens a tab: conversa, artefatos, noticias, memoria, metas, ideias, sites, aprovacoes, pesquisa, atividade, config |
+| `noticias` | `ativo`, `prompt`, `interesses`, `horario` or `horarios`, `limite` | Adjusts the daily news collection |
+| `noticias_buscar` | `consulta`, `interesses` | Triggers a news fetch right now |
+| `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover` | `nome`, `url`, `proposito` or reference | Manages news sources and registered sites |
+| `pesquisa` | `consulta` | Starts a background web research job and delivers the report |
+| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Creates items in the panels and the work dock |
+| `rotina` | `titulo`, `instrucao`, `horario`, `dias` | Creates a scheduled routine (days 0 to 6, 0 is Sunday) |
+| `memoria` | `principal`, `temporaria`, `esquecer` | Rewrites memory or removes lines by term |
+| `memoria_compartilhada` | `ativo` | Switches memory between shared with Pi and private to OPIN BOT |
+| `proatividade` | `ativo`, `nivel`, `intervalo`, `teto` | Adjusts active mode, level, check-in interval and daily cap |
+| `briefing` | `ativo`, `horario` | Adjusts the daily brief |
+
+The full format, with rules and examples, is embedded in the chat system prompt (see `CHAT_ACTIONS_GUIDE` in `server.mjs`). Validation and extraction live in `lib/chatActions.mjs`. The model is instructed to act immediately, without asking permission and without telling you to open settings.
 
 ## What is inside
 
 | Module | Responsibility |
 | --- | --- |
-| `server.mjs` | HTTP daemon on 127.0.0.1, REST routes, SSE on `/api/events`, chat, memory, research, routine, orchestration and goal queues, scheduler, remote auth, notifications, uploads and providers |
+| `server.mjs` | HTTP daemon on `127.0.0.1`, REST routes, SSE on `/api/events`, chat, memory, research, routine, orchestration and goal queues, chat actions, scheduler, remote auth, notifications, uploads and providers |
 | `lib/config.mjs` | defaults, validation, saving and remote token generation |
+| `lib/chatActions.mjs` | `opin` block extraction, format validation and the chat action list |
 | `lib/store.mjs` | state in `data\state.json`, uploads, notifications and read and write of `memory.md` and `memorytemp.md` in `~\.pi\agent` (shared with Pi) or in `data\memory` (private to the bot) |
 | `lib/pi.mjs` | Pi RPC client over a child process, streaming, session per conversation, token usage and model catalog |
 | `lib/router.mjs` | model attempts, cost calculation and budget decision |
@@ -51,18 +111,18 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 | `lib/actions.mjs` | normalization, validation and policy for actions that go through approval |
 | `lib/goals.mjs` | pure functions for the goal prompt, response parsing and attempt decisions |
 | `public/` | interface without build step or dependencies, with `logo.svg` and `favicon.svg` |
-| `scripts/` | launcher, autostart, watchdog, setup and build of `OPIN BOT.exe` |
-| `test/` | unit, API, scheduler, SSE, sites, memory, approvals, feeds, research, routines, experts, cost, persona, remote access, artifacts, actions, browser, goals, providers, uploads, notifications, effort and real Pi RPC tests |
+| `scripts/` | launcher, autostart, watchdog, setup, build of `OPIN BOT.exe` and release packaging |
+| `test/` | unit, API, scheduler, SSE, sites, memory, approvals, feeds, research, routines, experts, cost, persona, remote access, artifacts, chat actions, browser, goals, providers, uploads, notifications, effort and real Pi RPC tests |
 
 ## Behavior
 
-1. Chats: the main one is session `opin-bot-main`. The button at the top of the chat opens a drawer with the main chat, parallel chats, search and a button to create a new one. Each parallel chat has its own history, Pi session (`opin-bot-<id>`) and title generated from the first message. The details panel stores status, goal, next step and active expert. The bot marks "in progress" and "waiting for you" by itself while working.
-2. Approvals: external actions proposed by the bot arrive as pending. The kinds are `site.add`, `reminder.add`, `task.add`, `browser.open`, `browser.submit` and `file.write`. The Approvals view lets you approve or deny, optionally remembering the decision as a permanent rule. Rules approve or deny matching actions on their own, and every decision goes to the audit log. Routes: `POST /api/approvals`, `POST /api/approvals/:id`, `GET/POST /api/rules`, `DELETE /api/rules/:id`, `GET /api/audit`.
-3. Goals: besides progress, completion, archiving and deletion, each goal can run a background cycle. The model receives the goal, proposes one action in a closed format (`task.add`, `reminder.add`, `research`, `browser.open`, `browser.submit` or `note`), the server validates the reply, records the day's attempt and sends the action through approval, never directly. An invalid reply never becomes an action. Routes: `POST /api/goals`, `PATCH/DELETE /api/goals/:id`.
+1. Chats: the main one is session `opin-bot-main`. The button at the top of the chat opens a drawer with the main chat, parallel chats, search and a button to create a new one. Each parallel chat has its own history, Pi session (`opin-bot-<id>`) and title generated from the first message. The details panel stores status (idle, in progress, waiting for you, done), goal, next step and active expert. The status also shows in the drawer, and the bot marks "in progress" and "waiting for you" by itself while working.
+2. Approvals: external actions proposed by the bot arrive as pending. The kinds are `site.add`, `reminder.add`, `task.add`, `browser.open`, `browser.submit` and `file.write`. The Approvals view lets you approve or deny, optionally remembering the decision as a permanent rule per kind and pattern. Rules approve or deny matching actions on their own, and every decision goes to the audit log. Routes: `POST /api/approvals`, `POST /api/approvals/:id`, `GET/POST /api/rules`, `DELETE /api/rules/:id`, `GET /api/audit`.
+3. Goals: besides progress, completion, archiving and deletion, each goal can run a background cycle like a routine. The model receives the goal, proposes one action in a closed format (`task.add`, `reminder.add`, `research`, `browser.open`, `browser.submit` or `note`), the server validates the reply, records the day's attempt and sends the action through approval, never directly. An invalid reply never becomes an action. Routes: `POST /api/goals`, `PATCH/DELETE /api/goals/:id`.
 4. Questions: the bot can open a question with options and free text. It stays pending in the chat and the view until answered or canceled, and the answer enters the conversation history. Routes: `POST /api/questions`, `POST /api/questions/:id/answer`, `POST /api/questions/:id/cancel`.
-5. Memory: after each reply, the background model (`model.background`) reviews `memory.md` and `memorytemp.md`, preserving the markers, and saves the result. The Memory view lets you edit both texts by hand, search the current content and history, forget a term, restore a version, see the latest revisions and promote the temporary memory into the main one. Under Configurações, Memória, the `memory.shared` switch chooses whether the files live in `~/.pi/agent` (shared with Pi, the default) or in `data/memory` (private to OPIN BOT); when turned off, the current content is copied to the private folder and later revisions no longer go to Pi. Routes: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
-6. News and feeds: the News view searches with the configured prompt and shows each item with its image and summary extracted from the source page, and lets you save or dismiss it. `news.sourceMode` toggles `auto` (Google News with fallback to the default feeds) and `custom` (only active RSS feeds); the default is `auto`. Feeds can be added, enabled, disabled and deleted; G1 and Hacker News start enabled. Multiple times live in `news.times`. Routes: `POST/PATCH/DELETE /api/feeds`, `POST /api/news/item/:id` with `save` or `hide`, `POST /api/news/refresh`.
-7. Background research: the Research view launches a read-only query that checks the news sources and the manually registered sites, reads excerpts of public pages and delivers a report in the main chat with a card and a Markdown artifact. If a source is not yet registered in Sites, the bot proposes adding it as an approval. Routes: `POST /api/research`, `DELETE /api/research/:id`.
+5. Memory: after each reply, the background model (`model.background`) reviews `memory.md` and `memorytemp.md`, preserving the markers, and saves the result. The Memory view lets you edit both texts by hand, search the current content and history, forget a term, restore a version, see the latest revisions and promote the temporary memory into the main one. It also shows the file paths and opens the raw content in a new tab. Under Configurações, Memória, the `memory.shared` switch chooses whether the files live in `~/.pi/agent` (shared with Pi, the default) or in `data/memory` (private to OPIN BOT); when turned off, the current content is copied to the private folder and later revisions no longer go to Pi. Routes: `GET /api/memory/search?q=`, `POST /api/memory/forget`, `POST /api/memory/restore/:id`, `POST /api/memory/promote`, `GET /api/memory/raw/:which`.
+6. News and feeds: the News view searches with the configured prompt and shows each item with its image and summary extracted from the source page, and lets you save or dismiss it. `news.sourceMode` `auto` uses Google News with fallback to the default feeds and `custom` uses only active registered RSS feeds. Feeds can be added, enabled, disabled and deleted; G1 and Hacker News start enabled. Multiple times live in `news.times`. Routes: `POST/PATCH/DELETE /api/feeds`, `POST /api/news/item/:id` with `save` or `hide`, `POST /api/news/refresh`.
+7. Background research: the Research view launches a read-only query that checks the same sources as the news plus the manually registered sites, reads excerpts of public pages and delivers a report in the main chat with a card and a Markdown artifact. If a source is not yet registered in Sites, the bot proposes adding it as an approval. Routes: `POST /api/research`, `DELETE /api/research/:id`.
 8. Brief, proactivity and active mode: the brief gathers news, goals, open tasks and reminders and is delivered to the chat at the times in `briefing.times`, respecting quiet hours and the daily interruption cap. The brief (`briefing.enabled`) and active mode (`proactivity.active`) start on by default. The clock button at the top of the chat toggles active mode: when on, the scheduler runs periodic check-ins every `proactivity.intervalMinutes`, silent during quiet hours. Controls, "Deliver brief now" and the "Test now" check-in button live under Configurações, Proatividade. Routes: `POST /api/briefing/run`, `POST /api/presence`, `POST /api/presence/run`.
 9. Routines: each routine has title, instruction, time and weekdays. The scheduler runs it once a day with the background model, delivers the summary to the chat and allows on-demand runs. Routes: `POST/PATCH/DELETE /api/routines`, `POST /api/routines/:id/run`.
 10. Experts: 12 default experts, including Geral (`exp_geral`), the default for every chat and not deletable, plus Pesquisador, Programador, Redator, Revisor, Planejador, Analista de dados, Professor, Tradutor, Criativo, Conselheiro and Debugger. The selected expert appends its instructions to the persona; deleting an expert in use returns the chat to Geral. The "Orchestrate experts" button asks several experts and joins the answers in a card with an artifact. Routes: `POST/PATCH/DELETE /api/experts`, `POST /api/orchestrate`.
@@ -70,14 +130,15 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 12. Models, providers, fallback and cost: under Configurações, Modelos, two pairs of dependent selects choose the chat and background providers and models. The Providers section adds, edits and deletes providers stored in `~/.pi/agent/models.json` (name, base URL, API type, key, and models in a structured editor: ID, name, fixed Text, Vision, Reasoning, context, max output and input, output, cache read and cache write costs in US$ per million tokens); the key never comes back to the interface, only the last four characters, extra model fields are editable as JSON and extras inside `cost` are preserved and shown in a note, and every change clears the model cache and restarts Pi. The effort selector (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, default `medium`) becomes `--thinking` in Pi, and the interface shows the selected model capabilities (text, vision and context). Under Custo, you set fallback models, price per million tokens and the daily cap in dollars. When the cap is hit, background memory, routines, goals and orchestration wait for the next day. Routes: `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/:name`, `GET /api/models`, `GET /api/usage`, `POST /api/config`.
 13. Permissions and sandbox: under Configurações, Permissões, you toggle background research and agent tools in chat (on by default) and set the byte limit and timeout per page. The browser and writes outside memory still go through approval, and private hosts and loopback are blocked in research. Route: `GET /api/permissions`.
 14. Browser: `lib/browser.mjs` talks HTTP to a local relay configured in `browser.relayUrl` (default `http://127.0.0.1:19988`). The contract covers `GET /health`, `GET /tabs`, `POST /open`, `POST /read`, `POST /click`, `POST /type` and `POST /submit`. Every open and submit goes through approval, and the client validates the URL with the same private host block as research. The relay is not part of this repository; without it, browser actions fail explicitly.
-15. Remote access: under Configurações, Remoto, a switch requires a token on every API route. The server keeps listening only on `127.0.0.1`. The token goes in the `X-OPIN-Token` header, `Authorization: Bearer` or the `token` query parameter. Rotating it invalidates the previous one. To reach it from another device, use a tunnel or reverse proxy to `127.0.0.1:4780`. Routes: `POST /api/remote/rotate`, `POST /api/config`.
-16. Artifacts and cards: notes, reports, code and multi-file mini sites (up to 40 files, 200 KB per file and 600 KB in total) can be created in the Artefatos view or by the chat itself, with fenced `artifact` blocks that the server extracts and links to the message. The view shows the list, a viewer with one tab per file, a mini site preview in an isolated `iframe` with scripts and no network, rendered Markdown, code with copy and download, and a create/edit form. Summaries, research, orchestration and briefs bring a card and a Markdown artifact that opens in a new tab. Routes: `POST/GET /api/artifacts`, `GET/PATCH/DELETE /api/artifacts/:id` (`?format=json` returns the full artifact), `GET /api/artifacts/:id/file?path=&download=1` and the classic `GET /api/artifacts/:id` format (Markdown, sandboxed HTML or plain text).
+15. Remote access: under Configurações, Remoto, a switch requires a token on every API route. The server keeps listening only on `127.0.0.1`. The token goes in the `X-OPIN-Token` header, `Authorization: Bearer` or the `token` query parameter. When enabled, the browser stores the token to keep working, and rotating it invalidates the previous one. To reach it from another device, use a tunnel or reverse proxy to `127.0.0.1:4780`. Routes: `POST /api/remote/rotate`, `POST /api/config`.
+16. Artifacts and cards: notes, reports, code and multi-file mini sites (up to 40 files, 200 KB per file and 600 KB in total) can be created in the Artefatos view or by the chat itself, with fenced `artifact` blocks that the server extracts and links to the message. The view shows the list, a viewer with one tab per file, a mini site preview in an isolated `iframe` with scripts and no network, rendered Markdown, code with copy and download, and a create/edit form. Summaries, research, orchestration and briefs bring a card with lines and a Markdown artifact that opens in a new tab. Routes: `POST/GET /api/artifacts`, `GET/PATCH/DELETE /api/artifacts/:id` (`?format=json` returns the full artifact), `GET /api/artifacts/:id/file?path=&download=1` and the classic `GET /api/artifacts/:id` format (Markdown, sandboxed HTML or plain text).
 17. Persona: under Configurações, Persona, you set name, language, tone and extra guidelines. The name becomes the page title and the chat system prompt. Route: `POST /api/config`.
-18. Activity: the Activity view lists what happened, in order, with model call summaries, daily cost and proactive interruptions. Route: `GET /api/activity`.
-19. Appearance: under Configurações, Geral, the theme can be light, dark, system, midnight, ocean, forest, sand, paper or contrast, and the accent comes from ten choices (blue, purple, violet, pink, orange, green, olive, white, red and cyan). The choice is saved in `config.json` and the browser. The mascot blinks and pulses its antenna while the bot works; new replies, view changes, drawer and feedback animate briefly. Users who prefer reduced motion get the interface without animation. The site ships `logo.svg` and `favicon.svg` as icons.
-20. Notifications: the notification panel at the top of the chat keeps the history with an unread badge, mark all as read and clear. Notifications are created for delivered briefs, scheduled news refreshes, active-mode check-ins, pending approvals, delivered reminders and questions waiting for an answer. Routes: `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/notifications/clear`.
-21. Attachments and paste: attach files with the button, drag and drop or Ctrl+V (copied image or file). Each attachment goes to `POST /api/uploads` (up to 8 MiB), lives in `data/uploads/` and appears in the message; up to 8 attachments per message are passed to Pi with their real path. `GET /api/uploads/:id` serves the file.
-22. Native agent: with `sandbox.tools` on (default), chat runs Pi with native tools to read and edit files on the PC, while memory, research, routines and orchestration use the background model without tools. Chat shows reasoning when the provider sends thinking blocks.
+18. Chat actions: the model changes the application itself through a `~~~opin` block with actions JSON, validated on the server. The block text never appears in the reply; instead the conversation shows an "Alterações aplicadas no OPIN BOT" card with each action, its result and the reason when it fails. The system prompt lists every action and the format; the closed list lives in `lib/chatActions.mjs`.
+19. Activity: the Activity view lists what happened, in order, with model call summaries, daily cost and proactive interruptions. Route: `GET /api/activity`.
+20. Appearance: under Configurações, Geral, the theme can be light, dark, system, midnight, ocean, forest, sand, paper or contrast, the accent comes from ten choices (blue, purple, violet, pink, orange, green, olive, white, red and cyan) and the bot look can be antena, foguete, olho, nucleo, coroa or brasa. Everything can be changed by the buttons or by asking in chat. The choice applies to every screen and is saved in `config.json` and the browser. The mascot blinks lightly and its antenna pulses while the bot works; new replies, view changes, drawer and feedback animate briefly. Users who prefer reduced motion get the interface without animation. The site ships `logo.svg` and `favicon.svg` as icons.
+21. Notifications: the notification panel at the top of the chat keeps the history with an unread badge, mark all as read and clear. Notifications are created for delivered briefs, scheduled news refreshes, active-mode check-ins, pending approvals, delivered reminders and questions waiting for an answer. Routes: `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/notifications/clear`.
+22. Attachments and paste: attach files with the button, drag and drop or Ctrl+V (copied image or file). Each attachment goes to `POST /api/uploads` (up to 8 MiB), lives in `data/uploads/` and appears in the message; up to 8 attachments per message are passed to Pi with their real path. `GET /api/uploads/:id` serves the file.
+23. Native agent: with `sandbox.tools` on (default), chat runs Pi with native tools to read and edit files on the PC, while memory, research, routines and orchestration use the background model without tools. Chat shows reasoning when the provider sends thinking blocks.
 
 ## Configuration
 
@@ -93,33 +154,35 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 8. `browser.profile`, `browser.relayUrl` and `browser.approveSubmit` control the browser relay client.
 9. `remote.enabled` and `remote.token` control the API token.
 10. `memory.autoUpdate` toggles automatic memory review; `memory.shared` (default `true`) chooses whether memory is shared with Pi in `~/.pi/agent` or kept private in `data/memory`.
-11. `ui.theme` accepts `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` or `contraste`; `ui.accent` accepts `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` or `ciano`.
+11. `ui.theme` accepts `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` or `contraste`; `ui.accent` accepts `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` or `ciano`; `ui.mascot` accepts `antena`, `foguete`, `olho`, `nucleo`, `coroa` or `brasa`.
 12. Providers and models live in `~/.pi/agent/models.json`; OPIN BOT reads and writes that file from the panel without ever returning the full key.
 
 ## Verification
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs test/chatActions.test.mjs
 ~~~
 
-That is 130 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 138 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-The full suite is `node --test`, 134 tests when the provider is available.
+The full suite is `node --test`, 142 tests when the provider is available.
 
 ## Structure
 
 ~~~text
 .
-├── server.mjs           HTTP daemon, REST routes, SSE, queues, scheduler, auth and budget
+├── server.mjs           HTTP daemon, REST routes, SSE, queues, scheduler, chat actions, auth and budget
 ├── config.json          created on first run, ignored by Git
 ├── data/                state, memory history, attachments and approvals, ignored by Git
+├── OPIN BOT.exe         Windows launcher: starts the server hidden and opens the browser
 ├── lib/
 │   ├── actions.mjs      action normalization, validation and policy
 │   ├── browser.mjs      HTTP client for the browser relay
+│   ├── chatActions.mjs  extraction and validation of the chat action block
 │   ├── config.mjs       defaults, validation and remote token
 │   ├── goals.mjs        goal loop in pure functions
 │   ├── news.mjs         Google News, feeds, images and summaries
@@ -133,6 +196,7 @@ The full suite is `node --test`, 134 tests when the provider is available.
 ├── scripts/
 │   ├── launcher/        C# source for OPIN BOT.exe
 │   ├── build-launcher.ps1
+│   ├── package-release.ps1
 │   ├── install-start.ps1, uninstall-start.ps1
 │   ├── install-watchdog.ps1, uninstall-watchdog.ps1
 │   ├── setup.ps1

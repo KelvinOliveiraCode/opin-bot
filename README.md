@@ -1,16 +1,48 @@
-# OPIN BOT, assistente pessoal local
+# OPIN BOT, seu assistente pessoal agêntico que roda inteiro no seu PC
 
 [English](README.en.md) · **Português do Brasil**
 
-Daemon local com interface web própria que usa o Pi Coding Agent como motor de raciocínio. Tem conversa principal e conversas paralelas, memória em arquivos, aprovações com regras, metas que avançam sozinhas com limites, perguntas ao usuário, pesquisa de fundo, rotinas, especialistas, notícias diárias com imagens e resumo, notificações, anexos e colagem de arquivos, cadastro de provedores, tarefas, ideias e um registro dos sites que o bot usa. O Pi no terminal continua sendo o agente de código; o OPIN BOT é a camada em volta.
+[![Baixar para Windows](https://img.shields.io/github/v/release/KelvinOliveiraCode/opin-bot?label=baixar%20windows)](https://github.com/KelvinOliveiraCode/opin-bot/releases/latest)
 
-Código: https://github.com/KelvinOliveiraCode/opin-bot
+OPIN BOT é um agente de IA local com interface web própria: o Pi Coding Agent é o motor de raciocínio e o OPIN BOT é o corpo em volta. Ele conversa, executa ferramentas nativas no seu computador, guarda memória em arquivos que você pode abrir e editar, pesquisa a web, busca notícias, cria rotinas, metas e artefatos, e ainda se reconfigura pelo próprio chat. Nada de npm, build de frontend ou banco de dados: só Node 22 e o Pi.
 
-Estado atual, decisões e o que falta ficam em `HANDOFF.md`.
+Código: https://github.com/KelvinOliveiraCode/opin-bot  
+Estado atual, decisões e pendências: `HANDOFF.md`.
 
-## Acesse
+## Por que o OPIN BOT é diferente
 
-Requisitos: Windows 10 ou 11, Node 22 ou superior e o Pi Coding Agent instalado com pelo menos um provider configurado. O OPIN BOT não tem dependências npm.
+A maioria dos assistentes "agênticos" de hoje é um chat alugado: sua conversa vive no servidor de outra empresa, a memória some quando o produto muda, a interface é a mesma para todos e o agente só enxerga o que o fornecedor deixa. Existem também agentes de terminal excelentes, mas eles param no terminal: não têm painel, memória revisada sozinha, rotinas, notícias, metas, aprovações, auditoria nem voz própria.
+
+O OPIN BOT junta os dois mundos e acrescenta o que falta:
+
+| Dimensão | OPIN BOT | Chat agêntico em nuvem típico | Agente só de terminal típico |
+| --- | --- | --- | --- |
+| Onde roda | No seu PC, em `127.0.0.1`, como daemon local | No servidor do fornecedor | Na sua máquina, sem interface |
+| Dono dos dados | Você: `config.json`, `data/` e arquivos de memória legíveis | O fornecedor | Você |
+| Acesso ao computador | Ferramentas nativas do Pi no chat: lê, cria, edita arquivos e roda comandos | Caixa fechada, conectores limitados | Sim, mas só por linha de comando |
+| Memória | Revisada automaticamente pelo modelo de fundo, editável à mão, com histórico, restauração e modo compartilhado com o Pi | Opaca, presa ao produto | Só o que o modelo escrever |
+| Autonomia | Modo ativo com check-ins, brief, rotinas, notícias agendadas, metas que avançam sozinhas, tudo com teto de gasto e horário de silêncio | Variável e limitada ao plano | Só quando você abre o terminal |
+| Controle de risco | Aprovações com regras permanentes, auditoria e permissões finas | Opaco | Depende de cada ferramenta |
+| Interface | Web própria, 9 temas, 10 cores, 6 aparências do bot, sem build | Padrão do fornecedor | Não tem |
+| O bot se muda pelo chat | Sim: tema, cor, nome, tom, aparência, notícias, fontes, pesquisa, tarefas, metas, memória, proatividade e mais, com confirmação visível | Não | Não |
+| Modelos e custo | Qualquer provider do Pi, fallback automático, preços por modelo e teto diário em dólares | Preso ao fornecedor | Depende do cliente |
+| Dependências | Zero npm, zero banco, zero build | N/A | Variáveis |
+| Instalação no Windows | Baixe o zip e dê dois cliques em `OPIN BOT.exe` | Conta e plano | Setup manual |
+| Extensão | Tudo em arquivos simples: pode editar, versionar e versionar a vontade | Fechado | Aberto |
+
+Em uma frase: o OPIN BOT é o único assistente que conversa com você, executa no seu computador, cuida de memória e rotina como um funcionário e ainda tem uma interface que ele mesmo personaliza quando você pede.
+
+## Baixe e rode no Windows
+
+Requisitos: Windows 10 ou 11, Node.js 22 ou superior e o Pi Coding Agent instalado com pelo menos um provider autenticado.
+
+1. Instale o Node (https://nodejs.org) e o Pi: `npm install -g @earendil-works/pi-coding-agent`.
+2. Baixe o pacote pronto na página de releases: https://github.com/KelvinOliveiraCode/opin-bot/releases/latest (arquivo `OPIN-BOT-windows.zip`) ou clone o repositório.
+3. Extraia o zip em qualquer pasta (por exemplo `C:\Users\SeuNome\OPIN BOT`).
+4. Dê dois cliques em `OPIN BOT.exe`. Ele confere se o servidor está no ar, sobe o Node escondido quando precisa, espera o servidor responder e abre `http://127.0.0.1:4780` no seu navegador padrão.
+5. Com a interface aberta, escolha provider e modelo do chat e do fundo em Configurações, Modelos. A autenticação do provider fica no Pi, fora desta pasta.
+
+O executável funciona na pasta extraída ou em qualquer pasta próxima que tenha `server.mjs`. Sem `config.json`, o servidor cria o arquivo com os padrões na primeira execução. O `scripts\setup.ps1` confere Node e Pi, gera `config.json` na primeira vez e não mexe no arquivo depois:
 
 ~~~powershell
 git clone https://github.com/KelvinOliveiraCode/opin-bot.git
@@ -20,9 +52,7 @@ node server.mjs
 # http://127.0.0.1:4780
 ~~~
 
-O `setup.ps1` confere Node e Pi, gera `config.json` com os padrões na primeira vez e não mexe no arquivo depois. Sem `config.json`, o próprio servidor cria o arquivo com os padrões de `lib/config.mjs`. Com a interface aberta, escolha provider e modelo do chat e do fundo em Configurações, Modelos. A autenticação do provider fica no Pi, fora desta pasta.
-
-Na pasta do projeto, `OPIN BOT.exe` verifica se o servidor está no ar, inicia o Node escondido quando precisa e abre o endereço no navegador padrão. Funciona na pasta do projeto ou no Desktop, desde que encontre `server.mjs` por perto.
+Serviços opcionais do Windows:
 
 ~~~powershell
 powershell -ExecutionPolicy Bypass -File scripts\install-start.ps1       # inicia escondido no logon
@@ -30,16 +60,46 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-start.ps1    # remove
 powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1   # tarefa que confere o servidor a cada 5 minutos e sobe de novo se ele cair
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-watchdog.ps1 # remove a tarefa
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1     # recompila OPIN BOT.exe
+powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1    # gera o zip da release em dist/
 ~~~
 
 A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
+
+## O bot controla o próprio OPIN BOT pelo chat
+
+Esta é a capacidade que fecha o ciclo: o mesmo modelo que conversa com você pode mudar o aplicativo. Peça em português normal ("troque o tema para claro e a cor para verde", "mude seu nome para Zeca", "troque sua aparência para foguete", "busque notícias de IA agora", "adicione o feed do Hacker News", "crie uma meta para publicar o site", "pesquise sobre preços de GPUs usadas", "esqueça que eu moro em tal lugar", "desligue o modo ativo"). O modelo responde e inclui um bloco com cercas `~~~opin` contendo um JSON de ações. O servidor extrai o bloco, valida cada ação contra uma lista fechada, aplica em `config.json` e no estado, e a conversa mostra um cartão de confirmação com o que foi feito, item por item. Ação desconhecida, tema inválido ou JSON quebrado não alteram nada e aparecem como falha no cartão.
+
+Ações que o chat entende hoje:
+
+| Ação | Campos | O que faz |
+| --- | --- | --- |
+| `tema` | `tema`, `cor` | Troca o tema (claro, escuro, sistema, meia-noite, oceano, floresta, areia, papel, contraste) e a cor de destaque (10 opções) |
+| `aparencia` | `mascote` | Troca a carinha do bot: antena, foguete, olho, nucleo, coroa ou brasa |
+| `nome` | `nome` | Muda o nome do bot, que vira título da página e persona |
+| `tom` | `tom` | Muda o tom das respostas na persona |
+| `idioma` | `idioma` | Muda o idioma das respostas na persona |
+| `orientacoes` | `texto` | Substitui as orientações extras da persona |
+| `aba` | `nome` | Abre uma aba: conversa, artefatos, noticias, memoria, metas, ideias, sites, aprovacoes, pesquisa, atividade, config |
+| `noticias` | `ativo`, `prompt`, `interesses`, `horario` ou `horarios`, `limite` | Ajusta a coleta diária de notícias |
+| `noticias_buscar` | `consulta`, `interesses` | Dispara uma busca de notícias agora |
+| `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover` | `nome`, `url`, `proposito` ou referência | Gerencia fontes de notícias e sites cadastrados |
+| `pesquisa` | `consulta` | Inicia uma pesquisa web em background e entrega o relatório |
+| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Cria itens no painel e no painel de trabalho |
+| `rotina` | `titulo`, `instrucao`, `horario`, `dias` | Cria uma rotina agendada (dias 0 a 6, 0 é domingo) |
+| `memoria` | `principal`, `temporaria`, `esquecer` | Reescreve a memória ou remove linhas por termo |
+| `memoria_compartilhada` | `ativo` | Alterna memória compartilhada com o Pi ou privada do OPIN BOT |
+| `proatividade` | `ativo`, `nivel`, `intervalo`, `teto` | Ajusta modo ativo, nível, intervalo do check-in e limite diário |
+| `briefing` | `ativo`, `horario` | Ajusta o brief diário |
+
+O formato completo, com regras e exemplos, vai embutido no system prompt do chat (veja `CHAT_ACTIONS_GUIDE` em `server.mjs`). A validação e a extração ficam em `lib/chatActions.mjs`. O modelo é instruído a executar na hora, sem pedir permissão e sem mandar você abrir as configurações.
 
 ## O que tem dentro
 
 | Módulo | Responsabilidade |
 | --- | --- |
-| `server.mjs` | daemon HTTP em 127.0.0.1, rotas REST, SSE em `/api/events`, filas de chat, memória, pesquisa, rotina, orquestração e metas, agendador, autenticação remota, notificações, anexos e provedores |
+| `server.mjs` | daemon HTTP em `127.0.0.1`, rotas REST, SSE em `/api/events`, filas de chat, memória, pesquisa, rotina, orquestração e metas, ações do chat, agendador, autenticação remota, notificações, anexos e provedores |
 | `lib/config.mjs` | padrões, validação, gravação e geração de token remoto |
+| `lib/chatActions.mjs` | extração do bloco `opin`, validação do formato e lista de ações do chat |
 | `lib/store.mjs` | estado em `data\state.json`, anexos, notificações e leitura e escrita de `memory.md` e `memorytemp.md` em `~\.pi\agent` (compartilhados com o Pi) ou em `data\memory` (privados do bot) |
 | `lib/pi.mjs` | cliente RPC do Pi por subprocesso, streaming, sessão por conversa, uso de tokens e catálogo de modelos |
 | `lib/router.mjs` | tentativas de modelo, cálculo de custo e decisão de orçamento |
@@ -50,9 +110,9 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 | `lib/browser.mjs` | cliente HTTP do relay de navegador local, sem dependências |
 | `lib/actions.mjs` | normalização, validação e política das ações que passam por aprovação |
 | `lib/goals.mjs` | prompt, parse e decisão do laço de metas, em funções puras |
-| `public/` | interface sem build, sem dependências, com `logo.svg` e `favicon.svg` |
-| `scripts/` | launcher, início automático, watchdog, setup e build do `OPIN BOT.exe` |
-| `test/` | testes de unidade, API, agendador, SSE, sites, memória, aprovações, feeds, pesquisa, rotinas, especialistas, custo, persona, acesso remoto, artefatos, ações, navegador, metas, provedores, anexos, notificações, esforço e RPC real do Pi |
+| `public/` | interface sem build, com `logo.svg` e `favicon.svg` |
+| `scripts/` | launcher, início automático, watchdog, setup, build do `OPIN BOT.exe` e empacotamento da release |
+| `test/` | testes de unidade, API, agendador, SSE, sites, memória, aprovações, feeds, pesquisa, rotinas, especialistas, custo, persona, acesso remoto, artefatos, ações do chat, navegador, metas, provedores, anexos, notificações, esforço e RPC real do Pi |
 
 ## Comportamento
 
@@ -73,11 +133,12 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 15. Acesso remoto: em Configurações, Remoto, um interruptor exige token em todas as rotas de API. O servidor continua ouvindo só em `127.0.0.1`. O token vai no cabeçalho `X-OPIN-Token`, em `Authorization: Bearer` ou no parâmetro `token`. Ao ativar, o navegador guarda o token para continuar funcionando, e a rotação invalida o anterior. Para acessar de outro dispositivo, use um túnel ou reverse proxy para `127.0.0.1:4780`. Rotas: `POST /api/remote/rotate` e `POST /api/config`.
 16. Artefatos e cartões: notas, relatórios, códigos e mini sites de vários arquivos (até 40 arquivos, 200 KB por arquivo e 600 KB no total) podem ser criados na view Artefatos ou pelo próprio chat, com blocos cercados `artifact` que o servidor extrai e vincula à mensagem. A view mostra a lista, um visualizador com abas por arquivo, prévia do mini site em `iframe` isolado com scripts e sem rede, markdown renderizado, código com copiar e baixar, e formulário de criação e edição. Respostas com resumo, pesquisa, orquestração e brief trazem um card com linhas e um artefato em markdown, que pode ser aberto em nova aba. Rotas: `POST/GET /api/artifacts`, `GET/PATCH/DELETE /api/artifacts/:id` (`?format=json` devolve o artefato completo), `GET /api/artifacts/:id/file?path=&download=1` e `GET /api/artifacts/:id` no formato clássico (markdown, HTML em sandbox ou texto plano).
 17. Persona: em Configurações, Persona, você define nome, idioma, tom e orientações extras. O nome vira o título da página e o system prompt do chat. A rota é `POST /api/config`.
-18. Atividade: a view Atividade mostra o que aconteceu, em ordem, com o resumo de chamadas ao modelo, custo do dia e interrupções proativas. A rota é `GET /api/activity`.
-19. Aparência: em Configurações, Geral, o tema pode ser claro, escuro, sistema, meia-noite, oceano, floresta, areia, papel ou contraste, e a cor de destaque sai de dez opções (azul, roxo, violeta, rosa, laranja, verde, oliva, branco, vermelho e ciano). A escolha vale para todas as telas e fica salva no `config.json` e no navegador. O mascote pisca de leve e pulsa a antena enquanto o bot trabalha; respostas novas, troca de view, drawer e feedbacks entram com movimento curto. Quem usa redução de movimento no sistema recebe a interface sem animação. O site tem `logo.svg` e `favicon.svg` como ícones.
-20. Notificações: o painel de notificações no topo do chat mostra o histórico com contador de não lidas, marcar todas como lidas e limpar. São geradas notificações para brief entregue, notícias atualizadas pela agenda, check-in do modo ativo, aprovação pendente, lembrete entregue e pergunta aberta ao usuário. Rotas: `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/notifications/clear`.
-21. Anexos e colagem: dá para anexar arquivos pelo botão, arrastar e soltar ou colar com Ctrl+V (imagem ou arquivo copiado). Cada anexo é enviado a `POST /api/uploads` (até 8 MiB), fica em `data/uploads/` e aparece na mensagem; até 8 anexos por mensagem são passados ao Pi com o caminho real para leitura. `GET /api/uploads/:id` devolve o arquivo.
-22. Agente nativo: com `sandbox.tools` ligado (padrão), o chat roda o Pi com as ferramentas nativas para ler e editar arquivos no PC, enquanto memória, pesquisa, rotinas e orquestração usam o modelo de fundo sem ferramentas. O chat mostra o raciocínio quando o provider envia blocos de pensamento.
+18. Ações do chat: o modelo muda o próprio aplicativo por um bloco `~~~opin` com JSON de ações, validado no servidor. O texto do bloco não aparece na resposta; no lugar dele a conversa mostra um cartão "Alterações aplicadas no OPIN BOT" com cada ação, o resultado e o motivo quando falha. O system prompt lista todas as ações e o formato; a lista fechada fica em `lib/chatActions.mjs`.
+19. Atividade: a view Atividade mostra o que aconteceu, em ordem, com o resumo de chamadas ao modelo, custo do dia e interrupções proativas. A rota é `GET /api/activity`.
+20. Aparência: em Configurações, Geral, o tema pode ser claro, escuro, sistema, meia-noite, oceano, floresta, areia, papel ou contraste, a cor de destaque sai de dez opções (azul, roxo, violeta, rosa, laranja, verde, oliva, branco, vermelho e ciano) e a aparência do bot pode ser antena, foguete, olho, nucleo, coroa ou brasa. Tudo pode ser trocado pelos botões ou pedindo no chat. A escolha vale para todas as telas e fica salva no `config.json` e no navegador. O mascote pisca de leve e pulsa a antena enquanto o bot trabalha; respostas novas, troca de view, drawer e feedbacks entram com movimento curto. Quem usa redução de movimento no sistema recebe a interface sem animação. O site tem `logo.svg` e `favicon.svg` como ícones.
+21. Notificações: o painel de notificações no topo do chat mostra o histórico com contador de não lidas, marcar todas como lidas e limpar. São geradas notificações para brief entregue, notícias atualizadas pela agenda, check-in do modo ativo, aprovação pendente, lembrete entregue e pergunta aberta ao usuário. Rotas: `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/notifications/clear`.
+22. Anexos e colagem: dá para anexar arquivos pelo botão, arrastar e soltar ou colar com Ctrl+V (imagem ou arquivo copiado). Cada anexo é enviado a `POST /api/uploads` (até 8 MiB), fica em `data/uploads/` e aparece na mensagem; até 8 anexos por mensagem são passados ao Pi com o caminho real para leitura. `GET /api/uploads/:id` devolve o arquivo.
+23. Agente nativo: com `sandbox.tools` ligado (padrão), o chat roda o Pi com as ferramentas nativas para ler e editar arquivos no PC, enquanto memória, pesquisa, rotinas e orquestração usam o modelo de fundo sem ferramentas. O chat mostra o raciocínio quando o provider envia blocos de pensamento.
 
 ## Configuração
 
@@ -93,33 +154,35 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 8. `browser.profile`, `browser.relayUrl` e `browser.approveSubmit` controlam o cliente do relay de navegador.
 9. `remote.enabled` e `remote.token` controlam o token de API.
 10. `memory.autoUpdate` liga ou desliga a revisão automática da memória; `memory.shared` (padrão `true`) escolhe se ela é compartilhada com o Pi em `~/.pi/agent` ou fica privada em `data/memory`.
-11. `ui.theme` aceita `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` ou `contraste`; `ui.accent` aceita `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` ou `ciano`.
+11. `ui.theme` aceita `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` ou `contraste`; `ui.accent` aceita `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` ou `ciano`; `ui.mascot` aceita `antena`, `foguete`, `olho`, `nucleo`, `coroa` ou `brasa`.
 12. Provedores e modelos ficam em `~/.pi/agent/models.json`; o OPIN BOT lê e grava esse arquivo pelo painel, sem exibir a chave completa.
 
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs test/chatActions.test.mjs
 ~~~
 
-São 130 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 138 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 134 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 142 testes quando o provider está disponível.
 
 ## Estrutura
 
 ~~~text
 .
-├── server.mjs           daemon HTTP, rotas REST, SSE, filas, agendador, autenticação e orçamento
+├── server.mjs           daemon HTTP, rotas REST, SSE, filas, agendador, ações do chat, autenticação e orçamento
 ├── config.json          gerado na primeira execução, fora do Git
 ├── data/                estado, histórico de memória, anexos e fila de aprovações, fora do Git
+├── OPIN BOT.exe         launcher Windows: sobe o servidor escondido e abre o navegador
 ├── lib/
 │   ├── actions.mjs      normalização, validação e política das ações
 │   ├── browser.mjs      cliente HTTP do relay de navegador
+│   ├── chatActions.mjs  extração e validação do bloco de ações do chat
 │   ├── config.mjs       padrões, validação e token remoto
 │   ├── goals.mjs        laço de metas em funções puras
 │   ├── news.mjs         Google News, feeds, imagens e resumos
@@ -133,6 +196,7 @@ A suíte completa é `node --test`, com 134 testes quando o provider está dispo
 ├── scripts/
 │   ├── launcher/        fonte C# do OPIN BOT.exe
 │   ├── build-launcher.ps1
+│   ├── package-release.ps1
 │   ├── install-start.ps1, uninstall-start.ps1
 │   ├── install-watchdog.ps1, uninstall-watchdog.ps1
 │   ├── setup.ps1

@@ -27,13 +27,13 @@ node server.mjs
 cd "$env:USERPROFILE\Desktop\OPIN BOT"
 node server.mjs
 
-# Suíte rápida, sem o teste real do Pi (130 testes)
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
+# Suíte rápida, sem o teste real do Pi (138 testes)
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs test/chatActions.test.mjs
 
 # Teste real do Pi, leva cerca de dois minutos e depende de rede e provider (4 testes)
 node --test test/pi.test.mjs
 
-# Suíte completa (134 testes com provider disponível)
+# Suíte completa (142 testes com provider disponível)
 node --test
 
 # Início automático, watchdog e launcher
@@ -42,6 +42,9 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-start.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-watchdog.ps1
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
+
+# Empacotar a release do Windows em dist\OPIN-BOT-windows.zip
+powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1
 ```
 
 O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usado tem Node 24.13.0.
@@ -89,6 +92,10 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 39. Mini sites na interface: nova view Artefatos no rail, com lista, visualizador por abas de arquivo, prévia de site em `iframe` isolado (`sandbox="allow-scripts"` e CSP sem rede) montada no cliente por `buildSiteDocument` (inlina CSS, JS, imagens e fontes locais em `srcdoc`), código com copiar e baixar, markdown renderizado, formulário de criação e edição com editor de arquivos por linha. O `buildPersona` ensina o bloco cercado `~~~artifact` ou ```artifact com cabeçalhos `title/kind/entry/language` e arquivos precedidos por `@@@ caminho`; `handleChat` extrai até 5 blocos, salva via `store.addArtifact`, remove o bloco do texto e vincula `artifactId` e `card` à mensagem.
 40. Foco preso no login e no drawer, com retorno ao botão que abriu o drawer ao fechar ou sair com Escape. Metas mostram feedback ao criar, atualizar e excluir. Botão para promover a memória temporária à principal grava os dois textos e chama `POST /api/memory/promote`. Excluir conversa paralela apaga só as sessões Pi dela (`*_opin-bot-<convId>.jsonl`, até 3 níveis). A pesquisa lê sites cadastrados manualmente como fonte e item quando o termo casa. Provedores ganharam editor de campos extras do modelo em JSON (objeto, chaves reservadas barradas e validade conferida), mantendo a nota dos extras dentro de `cost`.
 41. Memória compartilhada com o Pi como escolha do usuário: `memory.shared` (padrão true) em Configurações, Memória. Ligado, `memory.md` e `memorytemp.md` ficam em `~/.pi/agent`; desligado, ficam em `data/memory/` dentro do OPIN BOT. `Store.setMemoryDir` troca a pasta em execução e `applyMemorySharing` no `POST /api/config` alterna os caminhos; ao desligar, copia o conteúdo atual para a pasta privada se ela estiver vazia; ao religar, volta para a memória do Pi sem sobrescrever nem apagar a cópia privada. A view Memória indica o modo ativo e os caminhos reais. O bot passou a vir proativo e ativo por padrão (`proactivity.active` e `briefing.enabled` = true, ausentes ou `true` valem ligado, só `false` explícito desliga).
+42. O bot controla o próprio OPIN BOT pelo chat: `lib/chatActions.mjs` extrai blocos cercados `~~~opin` (ou crase) com JSON `{"acoes":[...]}` e valida contra lista fechada (`tema`, `aparencia`, `nome`, `tom`, `idioma`, `orientacoes`, `aba`, `noticias`, `noticias_buscar`, `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover`, `pesquisa`, `tarefa`, `meta`, `ideia`, `lembrete`, `rotina`, `memoria`, `memoria_compartilhada`, `proatividade`, `briefing`), no máximo 12 por bloco. O servidor (`applyChatActions`) aplica no config e no store, remove o bloco do texto, grava `chatActions` na mensagem (até 20 itens) e transmite o cartão de confirmação; ação inválida aparece como falha e não altera nada. `buildPersona` recebe `CHAT_ACTIONS_GUIDE` com o formato e a ordem de executar na hora.
+43. Aparência do bot e interface mais guiada: `ui.mascot` (`antena`, `foguete`, `olho`, `nucleo`, `coroa`, `brasa`) em `lib/config.mjs` e no seletor de Configurações, Geral; o mascote do rail e do chat muda de forma e o título da página segue o nome do bot. Chips de pedidos rápidos no chat vazio (enviam mensagens prontas), painel "Tudo pelo chat" em Configurações, evento SSE `ui_command` para abrir aba pedida pelo chat e cartão de ações na conversa.
+44. README.md e README.en.md reescritos com tabela de diferenciais contra chats agênticos em nuvem e agentes só de terminal, seção de download do Windows, tabela de ações do chat e lista atualizada de recursos e configuração. `scripts/package-release.ps1` recompila o `OPIN BOT.exe` e monta `dist/OPIN-BOT-windows.zip` plano (fora `.git`, `data/`, `config.json`, `test/`), publicado no GitHub Releases (`v1.0.0`).
+45. Testes em `test/chatActions.test.mjs` (8 testes): extração de bloco com til e crase, objeto único, bloco inválido, passthrough, limite de 12 e descarte de item sem ação, dias de rotina com número e nome acentuado, integração completa no chat (config, persona, store, cartão) e falha de ação desconhecida ou tema inválido. Total rápido 138 e completo 142.
 
 ## Arquitetura
 
@@ -106,7 +113,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 12. `lib/providers.mjs`: CRUD de provedores e modelos em `models.json` do Pi, com chave mascarada.
 13. `public/`: interface sem build, com `index.html`, `app.js`, `styles.css`, `logo.svg` e `favicon.svg`.
 14. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-15. `test/`: 130 testes rápidos e 4 testes reais do Pi.
+15. `test/`: 138 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
@@ -128,14 +135,16 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 
 ## Estado de verificação
 
-1. Suíte rápida: 130 testes, 130 passando, 0 falhando (sem o teste real do Pi).
-2. Suíte completa `node --test`: 134 testes, 134 passando, 0 falhando, cerca de 133 s (rodada de 27/12/2026).
+1. Suíte rápida: 138 testes, 138 passando, 0 falhando (sem o teste real do Pi).
+2. Suíte completa `node --test`: 142 testes, 142 passando, 0 falhando, cerca de 133 s (rodada de 27/12/2026; os testes rápidos rodaram de novo em 27/12/2026 com 138 passando).
 3. Teste real do Pi: 4 testes, passando na última rodada completa.
 4. Sintaxe de `server.mjs` e `public/app.js` conferida com `node --check`.
 5. Interface validada com navegador real em 27/12/2026, servidor temporário na porta 4799 com `models.json` falso e dados falsos: view Artefatos em desktop e 400x820 (mini site com iframe sandboxed e script executando, abas de arquivo, markdown, código, criação com validação, edição via PATCH, exclusão com confirmação, download e cópia), feedbacks de metas (criar, +10 e excluir), promoção de memória temporária, extras JSON de modelo (inválido blocked e válido gravado preservando `cost.extraCost`), foco preso no login e no drawer e retorno de foco ao botão ao fechar com Escape.
 6. Compartilhamento de memória e padrões proativos validados em 27/12/2026 no servidor temporário 4799: `memory.shared` marcado por padrão; desmarcar e salvar copiou `memory.md`/`memorytemp.md` para `data/memory`, mudou os caminhos do estado e da view Memória e manteve `~/.pi/agent` intacto; edição pela view gravou só na pasta privada; remarcar voltou aos caminhos do Pi sem apagar a cópia privada; checklist de Proatividade mostrou brief e modo ativo ligados por padrão e o botão do cabeçalho já apareceu como ativo.
 7. O servidor da cópia do Desktop foi sincronizado e reiniciado e responde em `http://127.0.0.1:4780`.
 8. A tarefa "OPINBOT Watchdog" da cópia do Desktop estava apontando para `scripts\watchdog-hidden.vbs` (arquivo inexistente) e mostrava o erro do Windows Script Host a cada execução; foi reregistrada com `scripts\install-watchdog.ps1` (ação `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "...\scripts\watchdog.ps1"`), executada à mão com `LastTaskResult` 0 e o servidor seguiu respondendo 200 em 4780.
+9. Ações do chat e nova interface validadas em 27/12/2026 com navegador real (`agent-browser`) em servidor temporário na porta 4798 com Pi falso: chip de pedido rápido enviou mensagem, o modelo respondeu com bloco `~~~opin`, o tema foi para claro, o acento para verde, o nome para Zeca (título `Zeca · OPIN BOT`), o mascote para foguete e o cartão "Alterações aplicadas no OPIN BOT" listou Tema atualizado, Aparência atualizada e Nome atualizado. Em Configurações, Geral, o seletor de aparência mostrou os seis mascotes, Foguete marcado após o chat e o clique em Núcleo aplicou e gravou `ui.mascot` no estado.
+10. `scripts/package-release.ps1` recompilou `OPIN BOT.exe` e gerou `dist/OPIN-BOT-windows.zip` (174 KB) com `OPIN BOT.exe` e `server.mjs` na raiz, sem `data/`, `config.json` nem `.git`; o zip foi extraído, configurado na porta 4795 e o servidor extraído respondeu 200 em `/api/state` e `/` com o seletor de aparência e os chips no app.
 
 ## O que falta
 
@@ -144,6 +153,8 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 3. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
 4. Extras dentro de `cost` em provedores são preservados e exibidos em nota, mas não têm editor dedicado; só os extras de topo do modelo são editáveis em JSON.
 5. Excluir uma conversa paralela apaga as sessões Pi daquela conversa até 3 níveis abaixo de `~/.pi/agent/sessions`; sessões fora dessa profundidade não são alcançadas.
+6. O pacote do Windows ainda exige Node 22 ou superior e o Pi instalados na máquina; o zip não embute Node nem dependências.
+7. O relay de navegador continua fora do repositório; integrações externas (Gmail, redes sociais, Telegram, compras) seguem pendentes.
 
 ## Armadilhas
 
@@ -157,3 +168,5 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 8. O padrão de texto do projeto é português do Brasil, sem emoji e sem travessão, meia risca ou hífen como pontuação decorativa. A interface segue as regras anti-slop, com no máximo duas cores, três tons, quatro tamanhos de tipo e movimento com `prefers-reduced-motion`.
 9. Com `memory.shared` ligado (padrão), `memory.md` e `memorytemp.md` ficam em `C:\Users\Kelvin\.pi\agent`, fora do repositório, e são compartilhados entre o repositório, a cópia do Desktop e o Pi. Com `memory.shared` desligado, ficam em `data\memory\` de cada instalação, fora do Git. O perfil pessoal não vai para o GitHub.
 10. A tarefa do watchdog deve ser registrada por `scripts\install-watchdog.ps1`; ela aponta para `scripts\watchdog.ps1` via `powershell.exe`. Não aponte a tarefa para `watchdog-hidden.vbs`, que não existe no projeto e faz o Windows Script Host mostrar erro a cada 5 minutos.
+11. A release publicada precisa usar o asset `OPIN-BOT-windows.zip` em `https://github.com/KelvinOliveiraCode/opin-bot/releases/latest`; é o nome que os READMEs linkam.
+12. O modelo só altera o OPIN BOT pelo bloco `~~~opin`; nada fora da lista fechada de `lib/chatActions.mjs` é aceito. Ao adicionar ação nova, atualize `CHAT_ACTION_NAMES`, `CHAT_ACTIONS_GUIDE` e `applyChatActions` juntos.

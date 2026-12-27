@@ -1845,3 +1845,56 @@ a.copy-btn { display: inline-flex; align-items: center; }
   .artifact-code,
   .artifact-markdown { max-height: 60vh; }
 }
+
+/* Pedidos rápidos, cartão de ações do chat e seletor de aparência */
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 520px;
+  margin: 16px auto 0;
+}
+
+.quick-chip {
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.quick-chip:hover { background: var(--hover); }
+
+.action-card { min-width: min(320px, 100%); }
+
+.action-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.action-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.action-list .action-ok strong { color: var(--ink); }
+.action-list .action-fail strong { color: var(--danger); }
+.action-detail { color: var(--muted); overflow-wrap: anywhere; }
+
+.mascot-option { padding-left: 8px; }
+.mascot-preview { width: 22px; height: 22px; flex: none; overflow: visible; }
+
+@media (max-width: 719px) {
+  .quick-chips { justify-content: flex-start; }
+}
