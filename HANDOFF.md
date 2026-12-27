@@ -8,7 +8,7 @@ Estado em 27 de dezembro de 2026, para continuar o desenvolvimento em outra sess
 2. Cópia instalada em uso: `C:\Users\Kelvin\Desktop\OPIN BOT`
 3. Repositório remoto: https://github.com/KelvinOliveiraCode/opin-bot
 4. Branch: `main`
-5. Últimos commits: `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat)
+5. Últimos commits: `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat), `414e2f7` (handoff) e o commit atual do editor estruturado de modelos
 6. Servidor em uso: `node server.mjs` na cópia do Desktop, porta `4780`, escutando em `127.0.0.1`
 7. Memória do bot: `C:\Users\Kelvin\.pi\agent\memory.md` e `memorytemp.md`, fora do repositório e compartilhada entre o repositório e a cópia do Desktop
 8. Dossiê local do perfil: `C:\Users\Kelvin\opin-bot\data\perfil-kelvin.md`, fora do Git
@@ -76,14 +76,15 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 26. Modo ativo/ocioso (proatividade): `proactivity.active` (padrão false) e `proactivity.intervalMinutes` (padrão 30, clamp 1..1440), check-in periódico no agendador respeitando horário de silêncio, rota `POST /api/presence`, botão de alternar no cabeçalho do chat e campos no painel de Proatividade.
 27. Ferramentas de agente nativo no chat por padrão: `sandbox.tools` = true (`clampConfig` usa `!== false`), `buildPersona(cfg, { tools })` adapta o system prompt, `/api/permissions` expõe `caps.tools.enabled`. Chat em segundo plano/ephemeral segue com `--no-tools`.
 28. Provedores: `lib/providers.mjs` faz CRUD em `~/.pi/agent/models.json` (fonte de verdade do Pi). A chave nunca volta ao cliente, só `hasKey` e `apiKeyLast4`; cadastro exige nome válido, URL http/https, `api` conhecida e ao menos 1 modelo. Toda mudança limpa o cache de modelos e chama `resetPi()`. Rotas: `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/:name` (400, 404, 409).
-29. Anexos e colagem: `POST /api/uploads` aceita data URL ou base64 puro até 8 MiB, `GET /api/uploads/:id` devolve o arquivo, índice em `data/uploads/index.json`. `POST /api/chat` aceita `attachments` (até 8 ids), valida cada id, guarda na mensagem do usuário e injeta os caminhos reais no prompt do Pi. Interface suporta botão, arrastar e soltar e Ctrl+V.
-30. Notificações: `store.notifications` (limite 100), evento SSE `notification`, rotas `GET /api/notifications`, `POST /api/notifications/read` e `POST /api/notifications/clear`. São criadas em brief, notícias agendadas, check-in de presença, aprovação pendente, lembrete entregue e pergunta aberta; o painel fica no topo do chat com badge de não lidas.
-31. Múltiplos horários: `news.times` e `briefing.times` aceitam até 12 horários `HH:MM`; `news.at` e `briefing.at` continuam aceitos como horário único (compatibilidade no `clampConfig` e no POST `/api/config`). O agendador usa slot `${data}|${hora}` para disparar uma vez por horário.
-32. Notícias: `news.sourceMode` alterna entre `auto` (Google News com fallback para feeds padrão) e `custom` (usa só os feeds RSS ativos cadastrados), padrão `auto`. Feeds G1 e Hacker News já vêm ativos. A coleta enriquece cada item com imagem e resumo da página de origem.
-33. Especialistas: 12 padrão, incluindo Geral (`exp_geral`), que é o padrão da conversa e não pode ser excluído (DELETE retorna 400). Ao excluir um especialista em uso, a conversa volta para `exp_geral`.
-34. Effort e capacidades: `model.effort` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, padrão `medium`) vira `--thinking` no Pi e invalidar o effort reseta o Pi. A UI mostra as capacidades do modelo (texto, visão e contexto) e permite trocar o effort.
-35. Temas e identidade visual: 9 temas (`claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel`, `contraste`) e 10 acentos (inclui `vermelho` e `ciano`). `public/logo.svg` e `public/favicon.svg` são servidos como favicon e apple-touch-icon.
-36. Testes novos em `test/features.test.mjs`: provedores (CRUD, máscara, cache), anexos (upload, rejeição, caminho no prompt), notificações, agendador multi-slot, effort e `sourceMode`. Total rápido subiu para 123.
+29. Editor estruturado de modelos no painel Provedores: uma linha por modelo com ID, nome, Texto fixo, Visão, Raciocínio, contexto, saída máxima e custos de entrada, saída, cache de leitura e cache de escrita (US$/1M), botões Adicionar/Remover modelo e validação de linhas vazias e números. `normalizeModel` preserva campos extras do modelo e de `cost`, descartando só `__proto__`, `prototype` e `constructor`; extras aparecem em nota na linha.
+30. Anexos e colagem: `POST /api/uploads` aceita data URL ou base64 puro até 8 MiB, `GET /api/uploads/:id` devolve o arquivo, índice em `data/uploads/index.json`. `POST /api/chat` aceita `attachments` (até 8 ids), valida cada id, guarda na mensagem do usuário e injeta os caminhos reais no prompt do Pi. Interface suporta botão, arrastar e soltar e Ctrl+V.
+31. Notificações: `store.notifications` (limite 100), evento SSE `notification`, rotas `GET /api/notifications`, `POST /api/notifications/read` e `POST /api/notifications/clear`. São criadas em brief, notícias agendadas, check-in de presença, aprovação pendente, lembrete entregue e pergunta aberta; o painel fica no topo do chat com badge de não lidas.
+32. Múltiplos horários: `news.times` e `briefing.times` aceitam até 12 horários `HH:MM`; `news.at` e `briefing.at` continuam aceitos como horário único (compatibilidade no `clampConfig` e no POST `/api/config`). O agendador usa slot `${data}|${hora}` para disparar uma vez por horário.
+33. Notícias: `news.sourceMode` alterna entre `auto` (Google News com fallback para feeds padrão) e `custom` (usa só os feeds RSS ativos cadastrados), padrão `auto`. Feeds G1 e Hacker News já vêm ativos. A coleta enriquece cada item com imagem e resumo da página de origem.
+34. Especialistas: 12 padrão, incluindo Geral (`exp_geral`), que é o padrão da conversa e não pode ser excluído (DELETE retorna 400). Ao excluir um especialista em uso, a conversa volta para `exp_geral`.
+35. Effort e capacidades: `model.effort` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, padrão `medium`) vira `--thinking` no Pi e invalidar o effort reseta o Pi. A UI mostra as capacidades do modelo (texto, visão e contexto) e permite trocar o effort.
+36. Temas e identidade visual: 9 temas (`claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel`, `contraste`) e 10 acentos (inclui `vermelho` e `ciano`). `public/logo.svg` e `public/favicon.svg` são servidos como favicon e apple-touch-icon.
+37. Testes em `test/features.test.mjs`: provedores (CRUD, máscara, cache, preservação de `maxTokens`, `reasoning`, custos e campos extras), anexos (upload, rejeição, caminho no prompt), notificações, agendador multi-slot, effort e `sourceMode`. Total rápido 123 e completo 127.
 
 ## Arquitetura
 
@@ -113,15 +114,17 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 6. Compatibilidade de horários: corpo antigo com `news.at` ou `briefing.at` sem `times` vira lista de um item; `clampConfig` deriva `times` do `at` quando `times` está ausente. O `at` passa a refletir o primeiro horário da lista ordenada.
 7. Notificações são geradas pelo servidor em eventos agendados e de fluxo (pergunta, aprovação, brief, notícias, presença, lembrete). Check-in manual (`POST /api/presence/run`) e brief manual não disparam aviso de silêncio; o brief manual ainda registra notificação `brief` por ser entrega explícita.
 8. O rótulo Ativo/Ocioso do modo presença continua visível no mobile; a topbar compacta ícones, chip de modelo e status em telas até 719 px em vez de esconder o texto.
+9. O cadastro de modelos do provedor deixou de ser textarea `id | nome | capacidades | contexto` e virou editor estruturado em linhas; campos extras do `models.json` (inclusive extras dentro de `cost`) são preservados e mostrados em nota, sem editor dedicado para eles.
+10. `[hidden] { display: none !important; }` no CSS global corrigiu elementos com display próprio que ignoravam o atributo `hidden`, como o checkbox de remover chave e o painel de notificações.
 
 ## Estado de verificação
 
 1. Suíte rápida: 123 testes, 123 passando, 0 falhando (sem o teste real do Pi).
-2. Suíte completa `node --test`: 127 testes, 127 passando, 0 falhando, cerca de 130 s.
+2. Suíte completa `node --test`: 127 testes, 127 passando, 0 falhando, cerca de 130 s (rodada de 27/12/2026).
 3. Teste real do Pi: 4 testes, passando na última rodada completa.
-4. Sintaxe de `server.mjs`, `lib/config.mjs`, `test/features.test.mjs` e `public/app.js` conferida com `node --check`.
-5. Interface validada com navegador real em desktop e em 400x820 em rodada anterior; os blocos novos desta rodada (provedores, notificações, anexos, esforço, horários múltiplos, temas) e o ajuste mobile da topbar ainda não foram conferidos em navegador real.
-6. O servidor da cópia do Desktop foi reiniciado e responde em `http://127.0.0.1:4780`.
+4. Sintaxe de `public/app.js`, `lib/providers.mjs` e `test/features.test.mjs` conferida com `node --check`.
+5. Interface validada com navegador real em 27/12/2026, servidor temporário na porta 4781 com `models.json` falso: editor de provedores em desktop e 400x820 (criar, editar, salvar com `compat` e `cost.extraCost` preservados, adicionar e remover modelo, validação de linha sem ID, excluir provedor), aba Modelos com capacidades, Notícias e Proatividade com horários múltiplos, painel de notificações com badge, chip de anexo no composer, rótulo Ativo/Ocioso e topbar mobile.
+6. O servidor da cópia do Desktop foi sincronizado e reiniciado e responde em `http://127.0.0.1:4780`.
 
 ## O que falta
 
@@ -133,8 +136,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 6. Os sites cadastrados à mão entram como sugestão de aprovação na pesquisa; a busca ainda não usa a lista inteira como fonte.
 7. Gmail, redes sociais, Telegram e compras não estão conectados.
 8. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
-9. A topbar mobile nova (rótulo Ativo/Ocioso visível com ícones compactos) ainda precisa de conferência visual em largura real de celular.
-10. Provedores são editados em `models.json`, mas o cadastro de modelos no painel usa lista fixa de capacidades e janela de contexto; modelos com campos extras do Pi são preservados, porém não há editor de todos os campos avançados.
+9. Provedores são editados em `models.json`; o editor cobre ID, nome, Texto, Visão, Raciocínio, contexto, saída máxima e os quatro custos, e preserva campos extras do Pi, mas não há editor dedicado para campos extras.
 
 ## Armadilhas
 

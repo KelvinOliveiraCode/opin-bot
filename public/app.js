@@ -23,6 +23,7 @@ var dockOpen = true;
 var chatAttachments = [];
 var uploadingCount = 0;
 var providersCache = null;
+var providerModelDraft = [];
 var editingProvider = "";
 var newsTimesDraft = [];
 var briefTimesDraft = [];
@@ -296,7 +297,10 @@ function switchSettingsTab(name) {
   for (var j = 0; j < panels.length; j++) {
     panels[j].classList.toggle("active", panels[j].id === "set-" + name);
   }
-  if (name === "modelos") loadModels(false);
+  if (name === "modelos") {
+    if (!providersCache) loadProviders();
+    loadModels(false);
+  }
   if (name === "custo") renderCostForm();
   if (name === "provedores") loadProviders();
 }
@@ -1549,33 +1553,245 @@ function renderNotifications() {
 
 // ---------- provedores ----------
 
-function parseProviderModels(text) {
-  var out = [];
-  String(text || "").split(/\r?\n/).forEach(function (line) {
-    var raw = line.trim();
-    if (!raw) return;
-    var parts = raw.split("|").map(function (p) { return p.trim(); });
-    var id = parts[0] || "";
-    if (!id) return;
-    var model = { id: id, name: parts[1] || id };
-    var caps = (parts[2] || "text").toLowerCase();
-    model.input = caps.indexOf("image") !== -1 ? ["text", "image"] : ["text"];
-    var ctx = Number(parts[3]);
-    if (isFinite(ctx) && ctx > 0) model.contextWindow = Math.round(ctx);
-    var maxTok = Number(parts[4]);
-    if (isFinite(maxTok) && maxTok > 0) model.maxTokens = Math.round(maxTok);
-    if (caps.indexOf("reasoning") !== -1 || caps.indexOf("raciocinio") !== -1 || caps.indexOf("raciocínio") !== -1) model.reasoning = true;
-    out.push(model);
+var PROVIDER_MODEL_KEYS = ["id", "name", "input", "contextWindow", "maxTokens", "reasoning", "cost"];
+var PROVIDER_COST_FIELDS = [
+  { field: "costInput", key: "input" },
+  { field: "costOutput", key: "output" },
+  { field: "costCacheRead", key: "cacheRead" },
+  { field: "costCacheWrite", key: "cacheWrite" }
+];
+
+function blankProviderModel() {
+  return { id: "", name: "", input: ["text"] };
+}
+
+function cloneProviderModel(model) {
+  var src = model && typeof model === "object" ? model : {};
+  var out = {};
+  Object.keys(src).forEach(function (key) {
+    if (key === "input" || key === "cost") return;
+    if (key === "__proto__" || key === "prototype" || key === "constructor") return;
+    out[key] = src[key];
   });
+  out.input = Array.isArray(src.input) ? src.input.slice() : ["text"];
+  if (src.cost && typeof src.cost === "object" && !Array.isArray(src.cost)) {
+    var cost = {};
+    Object.keys(src.cost).forEach(function (key) {
+      if (key === "__proto__" || key === "prototype" || key === "constructor") return;
+      cost[key] = src.cost[key];
+    });
+    out.cost = cost;
+  }
   return out;
 }
 
-function formatProviderModels(models) {
-  return (models || []).map(function (m) {
-    var line = [m.id || "", m.name || "", (m.input || ["text"]).join(","), m.contextWindow || "", m.maxTokens || ""];
-    while (line.length > 3 && (line[line.length - 1] === "" || line[line.length - 1] == null)) line.pop();
-    return line.join(" | ");
-  }).join("\n");
+function providerModelExtraKeys(model) {
+  var keys = Object.keys(model || {}).filter(function (key) {
+    return PROVIDER_MODEL_KEYS.indexOf(key) === -1;
+  });
+  if (model && model.cost && typeof model.cost === "object") {
+    Object.keys(model.cost).forEach(function (key) {
+      if (PROVIDER_COST_FIELDS.map(function (d) { return d.key; }).indexOf(key) === -1) keys.push("cost." + key);
+    });
+  }
+  return keys;
+}
+
+function providerModelField(labelText, inputEl, id) {
+  var field = el("div", "field");
+  var label = el("label", null, labelText);
+  label.setAttribute("for", id);
+  field.appendChild(label);
+  field.appendChild(inputEl);
+  return field;
+}
+
+function providerModelTextInput(id, field, value, placeholder) {
+  var input = document.createElement("input");
+  input.type = "text";
+  input.id = id;
+  input.value = value == null ? "" : String(value);
+  input.placeholder = placeholder || "";
+  input.setAttribute("data-field", field);
+  input.spellcheck = false;
+  return input;
+}
+
+function providerModelNumberInput(id, field, value, placeholder, min, step) {
+  var input = document.createElement("input");
+  input.type = "number";
+  input.id = id;
+  input.value = value == null ? "" : String(value);
+  input.placeholder = placeholder || "";
+  input.min = String(min);
+  if (step) input.step = String(step);
+  input.inputMode = "decimal";
+  input.setAttribute("data-field", field);
+  return input;
+}
+
+function providerModelCheck(labelText, field, checked, disabled) {
+  var label = el("label", "check");
+  var input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = !!checked;
+  input.disabled = !!disabled;
+  input.setAttribute("data-field", field);
+  label.appendChild(input);
+  label.appendChild(el("span", null, labelText));
+  return label;
+}
+
+function buildProviderModelRow(model, index) {
+  var m = cloneProviderModel(model || blankProviderModel());
+  var row = el("div", "model-row");
+  row.setAttribute("data-index", String(index));
+  var head = el("div", "model-row-head");
+  head.appendChild(el("strong", "model-row-title", "Modelo " + (index + 1)));
+  var remove = el("button", "btn mini model-remove", "Remover");
+  remove.type = "button";
+  remove.addEventListener("click", function () { removeProviderModelRow(index); });
+  head.appendChild(remove);
+  row.appendChild(head);
+
+  var top = el("div", "field-row");
+  var idInput = providerModelTextInput("provider-model-" + index + "-id", "id", m.id || "", "ex.: deepseek-v4.1-flash");
+  idInput.maxLength = 160;
+  top.appendChild(providerModelField("ID do modelo", idInput, idInput.id));
+  var nameInput = providerModelTextInput("provider-model-" + index + "-name", "name", m.name || "", "Nome exibido");
+  nameInput.maxLength = 120;
+  top.appendChild(providerModelField("Nome", nameInput, nameInput.id));
+  row.appendChild(top);
+
+  var caps = el("div", "model-caps");
+  caps.appendChild(providerModelCheck("Texto", "text", true, true));
+  caps.appendChild(providerModelCheck("Visão", "image", (m.input || []).indexOf("image") !== -1, false));
+  caps.appendChild(providerModelCheck("Raciocínio", "reasoning", m.reasoning === true, false));
+  row.appendChild(caps);
+
+  var grid = el("div", "model-grid");
+  var ctxInput = providerModelNumberInput("provider-model-" + index + "-context", "contextWindow", m.contextWindow == null ? "" : m.contextWindow, "128000", 1, 1);
+  grid.appendChild(providerModelField("Contexto (tokens)", ctxInput, ctxInput.id));
+  var maxInput = providerModelNumberInput("provider-model-" + index + "-max", "maxTokens", m.maxTokens == null ? "" : m.maxTokens, "16384", 1, 1);
+  grid.appendChild(providerModelField("Saída máxima (tokens)", maxInput, maxInput.id));
+  var costLabels = {
+    costInput: "Custo de entrada",
+    costOutput: "Custo de saída",
+    costCacheRead: "Cache de leitura",
+    costCacheWrite: "Cache de escrita"
+  };
+  PROVIDER_COST_FIELDS.forEach(function (def) {
+    var value = m.cost && m.cost[def.key] != null ? m.cost[def.key] : "";
+    var input = providerModelNumberInput("provider-model-" + index + "-" + def.field, def.field, value, "0", 0, "any");
+    grid.appendChild(providerModelField(costLabels[def.field] + " (US$/1M)", input, input.id));
+  });
+  row.appendChild(grid);
+
+  var extras = providerModelExtraKeys(m);
+  if (extras.length) {
+    row.appendChild(el("p", "hint model-extra-note", "Campos extras preservados: " + extras.join(", ")));
+  }
+  return row;
+}
+
+function renderProviderModelRows() {
+  var box = byId("provider-model-rows");
+  if (!box) return;
+  box.textContent = "";
+  if (!providerModelDraft.length) {
+    box.appendChild(el("p", "hint", "Nenhum modelo. Clique em Adicionar modelo."));
+    return;
+  }
+  providerModelDraft.forEach(function (model, index) {
+    box.appendChild(buildProviderModelRow(model, index));
+  });
+}
+
+function collectProviderModelRows() {
+  var box = byId("provider-model-rows");
+  var out = [];
+  var invalid = false;
+  if (!box) return { models: out, invalid: invalid };
+  var rows = box.querySelectorAll(".model-row");
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    var index = Number(row.getAttribute("data-index"));
+    var base = providerModelDraft[index] ? cloneProviderModel(providerModelDraft[index]) : blankProviderModel();
+    var idEl = row.querySelector('[data-field="id"]');
+    var nameEl = row.querySelector('[data-field="name"]');
+    var id = idEl ? idEl.value.trim() : "";
+    var name = nameEl ? nameEl.value.trim() : "";
+    base.id = id;
+    base.name = name || id;
+    var input = ["text"];
+    var imageEl = row.querySelector('[data-field="image"]');
+    if (imageEl && imageEl.checked) input.push("image");
+    base.input = input;
+    var reasoningEl = row.querySelector('[data-field="reasoning"]');
+    if (reasoningEl && reasoningEl.checked) base.reasoning = true;
+    else delete base.reasoning;
+
+    [["contextWindow", "contextWindow", 1], ["maxTokens", "maxTokens", 1]].forEach(function (def) {
+      var inputEl = row.querySelector('[data-field="' + def[0] + '"]');
+      var raw = inputEl ? inputEl.value.trim() : "";
+      if (raw === "") {
+        delete base[def[1]];
+        return;
+      }
+      var n = Number(raw);
+      if (Number.isFinite(n) && n >= def[2]) base[def[1]] = Math.round(n);
+      else {
+        invalid = true;
+        delete base[def[1]];
+      }
+    });
+
+    var cost = {};
+    if (base.cost && typeof base.cost === "object" && !Array.isArray(base.cost)) {
+      Object.keys(base.cost).forEach(function (key) { cost[key] = base.cost[key]; });
+    }
+    PROVIDER_COST_FIELDS.forEach(function (def) {
+      var inputEl = row.querySelector('[data-field="' + def.field + '"]');
+      var raw = inputEl ? inputEl.value.trim() : "";
+      if (raw === "") {
+        if (def.key in cost) delete cost[def.key];
+        return;
+      }
+      var n = Number(raw);
+      if (Number.isFinite(n) && n >= 0) cost[def.key] = n;
+      else {
+        invalid = true;
+        delete cost[def.key];
+      }
+    });
+    if (Object.keys(cost).length) base.cost = cost;
+    else delete base.cost;
+    out.push(base);
+  }
+  return { models: out, invalid: invalid };
+}
+
+function providerModelRowHasContent(model) {
+  return !!(model && (
+    model.name ||
+    model.contextWindow != null ||
+    model.maxTokens != null ||
+    model.cost ||
+    model.reasoning ||
+    (Array.isArray(model.input) && model.input.indexOf("image") !== -1)
+  ));
+}
+
+function addProviderModelRow() {
+  providerModelDraft = collectProviderModelRows().models;
+  providerModelDraft.push(blankProviderModel());
+  renderProviderModelRows();
+}
+
+function removeProviderModelRow(index) {
+  providerModelDraft = collectProviderModelRows().models;
+  providerModelDraft.splice(index, 1);
+  renderProviderModelRows();
 }
 
 function resetProviderForm() {
@@ -1592,8 +1808,8 @@ function resetProviderForm() {
     keyInput.value = "";
     keyInput.placeholder = "Cole a chave ou deixe em branco";
   }
-  var modelsInput = byId("provider-models");
-  if (modelsInput) modelsInput.value = "";
+  providerModelDraft = [blankProviderModel()];
+  renderProviderModelRows();
   var apiSel = byId("provider-api");
   if (apiSel) apiSel.value = "openai-completions";
   var clearWrap = byId("provider-clear-key-wrap");
@@ -1627,7 +1843,9 @@ function editProvider(name) {
     keyInput.value = "";
     keyInput.placeholder = p.hasKey ? "Chave salva (termina em " + (p.apiKeyLast4 || "????") + "); deixe em branco para manter" : "Sem chave salva";
   }
-  setVal("provider-models", formatProviderModels(p.models));
+  providerModelDraft = (p.models || []).map(cloneProviderModel);
+  if (!providerModelDraft.length) providerModelDraft = [blankProviderModel()];
+  renderProviderModelRows();
   var clearWrap = byId("provider-clear-key-wrap");
   if (clearWrap) clearWrap.hidden = !p.hasKey;
   var clearBox = byId("provider-clear-key");
@@ -1698,6 +1916,7 @@ function loadProviders() {
     .catch(function () {
       if (!providersCache) providersCache = [];
       renderProviders();
+      renderModelCapabilities();
     });
 }
 
@@ -1744,7 +1963,9 @@ function renderModelCapabilities() {
     box.appendChild(el("span", "cap-chip " + (c.cls || ""), c.label));
   });
   if (!meta) {
-    box.appendChild(el("span", "hint cap-note", "Sem metadados em models.json para este modelo; visão inferida pelo nome."));
+    box.appendChild(el("span", "hint cap-note", providersCache === null
+      ? "Carregando metadados de models.json..."
+      : "Sem metadados em models.json para este modelo; visão inferida pelo nome."));
   }
 }
 
@@ -2920,6 +3141,8 @@ function setup() {
   });
 
   // provedores
+  resetProviderForm();
+  byId("provider-add-model").addEventListener("click", function () { addProviderModelRow(); });
   byId("provider-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var fb = byId("provider-feedback");
@@ -2933,9 +3156,26 @@ function setup() {
       setFeedback(fb, "Informe o endereço base", true);
       return;
     }
-    var modelsList = parseProviderModels(val("provider-models"));
+    var collected = collectProviderModelRows();
+    if (collected.invalid) {
+      setFeedback(fb, "Confira os números do modelo: contexto e saída acima de zero, custos iguais ou maiores que zero", true);
+      return;
+    }
+    var modelsList = [];
+    var partialRow = false;
+    collected.models.forEach(function (model) {
+      if (!(model.id || "").trim()) {
+        if (providerModelRowHasContent(model)) partialRow = true;
+        return;
+      }
+      modelsList.push(model);
+    });
+    if (partialRow) {
+      setFeedback(fb, "Informe o ID de todos os modelos ou remova as linhas vazias", true);
+      return;
+    }
     if (!modelsList.length) {
-      setFeedback(fb, "Informe pelo menos um modelo (id | nome | capacidades | contexto)", true);
+      setFeedback(fb, "Adicione pelo menos um modelo com ID", true);
       return;
     }
     var payload = {

@@ -521,9 +521,12 @@
                   </label>
                 </div>
                 <div class="field">
-                  <label for="provider-models">Modelos (um por linha: id | nome | capacidades | contexto)</label>
-                  <textarea id="provider-models" rows="4" spellcheck="false" placeholder="meu-modelo | Meu Modelo | text,image | 128000"></textarea>
-                  <p class="hint">Capacidades aceitam text e image. Contexto em tokens, opcional. Exemplo: nvidia/nemotron-3.5-super-vl:free | Nemotron 3.5 | text,image | 128000</p>
+                  <div class="field-head">
+                    <span class="field-title">Modelos</span>
+                    <button type="button" class="btn mini" id="provider-add-model">Adicionar modelo</button>
+                  </div>
+                  <div class="model-rows" id="provider-model-rows"></div>
+                  <p class="hint">Texto é sempre incluído. Marque visão e raciocínio quando o modelo aceitar. Contexto e saída em tokens; custos em dólar por milhão de tokens. Campos extras do models.json são mantidos ao editar.</p>
                 </div>
                 <div class="row">
                   <button type="submit" class="btn primary" id="provider-submit">Adicionar provedor</button>

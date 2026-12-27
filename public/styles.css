@@ -132,6 +132,7 @@ p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; cursor: pointer; background: transparent; padding: 0; }
 button:disabled { opacity: 0.45; cursor: default; }
+[hidden] { display: none !important; }
 button, a.btn {
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
@@ -141,7 +142,7 @@ input, select, textarea {
   transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-input[type="text"], input[type="search"], input[type="time"], select, textarea {
+input[type="text"], input[type="search"], input[type="time"], input[type="number"], select, textarea {
   width: 100%;
   background: var(--surface-2);
   color: var(--ink);
@@ -1468,6 +1469,8 @@ a.copy-btn { display: inline-flex; align-items: center; }
 
 .time-chip-remove:hover { background: var(--hover); color: var(--ink); }
 
+#set-proatividade .field-label { margin-top: 14px; }
+
 /* Capacidades do modelo */
 
 .capabilities {
@@ -1501,6 +1504,68 @@ a.copy-btn { display: inline-flex; align-items: center; }
 .cap-chip.cap-no, .cap-chip.cap-info { color: var(--muted); }
 .cap-chip.cap-model { background: var(--accent); color: var(--on-accent); }
 .cap-note { margin: 0; font-size: 12px; }
+
+/* Editor de modelos do provedor */
+
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.field-title { font-size: 13px; font-weight: 700; }
+
+.model-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.model-row {
+  border: 1px solid var(--surface-2);
+  border-radius: 16px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--surface-2) 34%, transparent);
+}
+
+.model-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.model-row-title { font-size: 13px; font-weight: 700; color: var(--muted); }
+
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.model-grid .field { margin-bottom: 0; }
+
+.model-grid label,
+.model-row .check {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.model-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 0 0 10px;
+}
+
+.model-extra-note { margin: 8px 0 0; }
+
+@media (max-width: 719px) {
+  .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .handoff-hint { margin: 0 0 10px; }
 

@@ -642,7 +642,17 @@ test("provedores: CRUD em models.json, chave mascarada e cache de modelos invali
       baseUrl: "https://api.example.com/v1/",
       api: "openai-completions",
       apiKey: "sk-secret-abcd1234",
-      models: [{ id: "modelo-1", name: "Modelo 1", input: ["text", "image"], contextWindow: 128000 }]
+      models: [{
+        id: "modelo-1",
+        name: "Modelo 1",
+        input: ["text", "image"],
+        contextWindow: 128000,
+        maxTokens: 8192,
+        reasoning: true,
+        cost: { input: 0.25, output: 0, cacheRead: 0.05, cacheWrite: 0.1, extraCost: "preservar" },
+        compat: { thinking: true },
+        extraFlag: "preservar"
+      }]
     };
     const createRes = await post("/api/providers", payload);
     assert.equal(createRes.status, 201);
@@ -655,18 +665,28 @@ test("provedores: CRUD em models.json, chave mascarada e cache de modelos invali
     assert.equal(created.models.length, 1);
     assert.deepEqual(created.models[0].input, ["text", "image"]);
     assert.equal(created.models[0].contextWindow, 128000);
+    assert.equal(created.models[0].maxTokens, 8192);
+    assert.equal(created.models[0].reasoning, true);
+    assert.deepEqual(created.models[0].cost, { input: 0.25, output: 0, cacheRead: 0.05, cacheWrite: 0.1, extraCost: "preservar" });
+    assert.deepEqual(created.models[0].compat, { thinking: true });
+    assert.equal(created.models[0].extraFlag, "preservar");
 
     const disk = JSON.parse(fs.readFileSync(providersPath, "utf8"));
     assert.equal(disk.providers["meu-provedor"].apiKey, "sk-secret-abcd1234");
+    assert.deepEqual(disk.providers["meu-provedor"].models[0].compat, { thinking: true });
+    assert.equal(disk.providers["meu-provedor"].models[0].extraFlag, "preservar");
+    assert.equal(disk.providers["meu-provedor"].models[0].cost.extraCost, "preservar");
 
     const list = await getJson("/api/providers");
     assert.equal(list.providers.length, 1);
     assert.equal(list.providers[0].hasKey, true);
     assert.equal("apiKey" in list.providers[0], false);
+    assert.equal(list.providers[0].models[0].extraFlag, "preservar");
 
     const one = await getJson("/api/providers/meu-provedor");
     assert.equal(one.name, "meu-provedor");
     assert.equal(one.apiKeyLast4, "1234");
+    assert.equal(one.models[0].cost.extraCost, "preservar");
 
     assert.equal((await post("/api/providers", payload)).status, 409);
     assert.equal((await post("/api/providers", { ...payload, name: "sem-modelos", models: [] })).status, 400);
