@@ -8,7 +8,7 @@ Estado em 27 de dezembro de 2026, para continuar o desenvolvimento em outra sess
 2. Cópia instalada em uso: `C:\Users\Kelvin\Desktop\OPIN BOT`
 3. Repositório remoto: https://github.com/KelvinOliveiraCode/opin-bot
 4. Branch: `main`
-5. Últimos commits: `ec49d13` (bot controla o próprio OPIN BOT pelo chat, aparência configurável, README e release do Windows), `84ff322` (handoff com watchdog e último commit), `5e096b0` (memória compartilhada com o Pi como opção e bot proativo e ativo por padrão), `0080a89` (artefatos completos com mini sites, promoção de memória e foco preso), `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat), `414e2f7` (handoff) e `6220cd3` (editor estruturado de modelos de provedor e preservação de campos extras)
+5. Últimos commits: `091e3db` (pacote do Windows com Node e Pi embutidos, relay de navegador no repositório e READMEs atualizados), `30d0f5d` (handoff com ações do chat, release e último commit), `ec49d13` (bot controla o próprio OPIN BOT pelo chat, aparência configurável, README e release do Windows), `84ff322` (handoff com watchdog e último commit), `5e096b0` (memória compartilhada com o Pi como opção e bot proativo e ativo por padrão), `0080a89` (artefatos completos com mini sites, promoção de memória e foco preso), `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat), `414e2f7` (handoff) e `6220cd3` (editor estruturado de modelos de provedor e preservação de campos extras)
 6. Servidor em uso: `node server.mjs` na cópia do Desktop, porta `4780`, escutando em `127.0.0.1`
 7. Memória do bot: `C:\Users\Kelvin\.pi\agent\memory.md` e `memorytemp.md` quando `memory.shared` está ligado (padrão), fora do repositório e compartilhada entre o repositório, a cópia do Desktop e o Pi; com `memory.shared` desligado, fica privada em `data\memory\` dentro de cada instalação
 8. Dossiê local do perfil: `C:\Users\Kelvin\opin-bot\data\perfil-kelvin.md`, fora do Git
@@ -45,6 +45,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1
 
 # Empacotar a release do Windows em dist\OPIN-BOT-windows.zip
 powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1
+
+# Relay do navegador (o launcher já sobe escondido quando falta)
+node scripts\browser-relay.mjs            # headless em 127.0.0.1:19988, perfil main
+node scripts\browser-relay.mjs --visible  # janela visível para depurar
+node scripts\browser-relay.mjs --port 19990 --profile trabalho
 ```
 
 O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usado tem Node 24.13.0.
@@ -96,6 +101,10 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 43. Aparência do bot e interface mais guiada: `ui.mascot` (`antena`, `foguete`, `olho`, `nucleo`, `coroa`, `brasa`) em `lib/config.mjs` e no seletor de Configurações, Geral; o mascote do rail e do chat muda de forma e o título da página segue o nome do bot. Chips de pedidos rápidos no chat vazio (enviam mensagens prontas), painel "Tudo pelo chat" em Configurações, evento SSE `ui_command` para abrir aba pedida pelo chat e cartão de ações na conversa.
 44. README.md e README.en.md reescritos com tabela de diferenciais contra chats agênticos em nuvem e agentes só de terminal, seção de download do Windows, tabela de ações do chat e lista atualizada de recursos e configuração. `scripts/package-release.ps1` recompila o `OPIN BOT.exe` e monta `dist/OPIN-BOT-windows.zip` plano (fora `.git`, `data/`, `config.json`, `test/`), publicado no GitHub Releases (`v1.0.0`).
 45. Testes em `test/chatActions.test.mjs` (8 testes): extração de bloco com til e crase, objeto único, bloco inválido, passthrough, limite de 12 e descarte de item sem ação, dias de rotina com número e nome acentuado, integração completa no chat (config, persona, store, cartão) e falha de ação desconhecida ou tema inválido. Total rápido 138 e completo 142.
+46. Pacote do Windows autossuficiente: `scripts/package-release.ps1` embute Node portátil em `runtime\node\node.exe` e Pi portátil em `runtime\pi` (`dist\bundle\cli.js`, `dist`, `node_modules` e `package.json`; fora `docs`, `examples`, `schemas` e `CHANGELOG.md`). O stage é conferido contra `OPIN BOT.exe`, `server.mjs`, `lib\pi.mjs`, `scripts\browser-relay.mjs`, `runtime\node\node.exe`, `runtime\pi\dist\bundle\cli.js` e `runtime\pi\package.json`, e o zip usa `%WINDIR%\System32\tar.exe -a -c -f` (bsdtar) com `Compress-Archive` como reserva. `runtime/` entrou no `.gitignore`.
+47. Runtimes preferenciais: `lib/pi.mjs` procura `PI_BIN`, depois `runtime/pi/dist/bundle/cli.js` (Pacote), depois o Pi global em `%APPDATA%\npm` e o shim `pi.cmd`. O launcher (`FindNode`), `start-hidden.vbs`, `setup.ps1` e `watchdog.ps1` preferem `runtime\node\node.exe` e depois Node do PATH ou Program Files; o `OPIN BOT.exe` foi recompilado.
+48. Relay de navegador no repositório: `scripts/browser-relay.mjs`, Node 22+, zero dependências npm, HTTP em `127.0.0.1` no contrato de `lib/browser.mjs` (`/health`, `/tabs`, `/open`, `/read`, `/click`, `/type`, `/submit`). Navegador Edge/Chrome em CDP com WebSocket global, lançado na primeira ação que precisa dele, perfil em `data\browser-profile\<profile>` descoberto por `DevToolsActivePort`, `--remote-allow-origins=*`, `Target.createTarget`, `Runtime.evaluate`, corpo de 256 KB, `Content-Type` obrigatório, URL só http/https, seletor até 500, texto até 20000, erros em JSON `{error}` e opções `--port`, `--visible`, `--profile` e env `OPIN_RELAY_PORT`, `OPIN_RELAY_VISIBLE`, `OPIN_RELAY_PROFILE`, `OPIN_BROWSER_EXE`. Sem Edge/Chrome, responde erro explícito e o resto do OPIN BOT segue.
+49. Launcher inicia o relay: `EnsureRelay` lê `browser.relayUrl` do `config.json` (padrão `http://127.0.0.1:19988`, só loopback), checa `/health` e sobe `node scripts\browser-relay.mjs --port <porta>` escondido quando falta; falha do relay nunca bloqueia a interface.
 
 ## Arquitetura
 
@@ -112,8 +121,9 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 11. `lib/goals.mjs`: prompt, parse e decisão do laço de metas.
 12. `lib/providers.mjs`: CRUD de provedores e modelos em `models.json` do Pi, com chave mascarada.
 13. `public/`: interface sem build, com `index.html`, `app.js`, `styles.css`, `logo.svg` e `favicon.svg`.
-14. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-15. `test/`: 138 testes rápidos e 4 testes reais do Pi.
+14. `scripts/`: launcher, relay do navegador (`browser-relay.mjs`), setup, início automático, watchdog e build do `OPIN BOT.exe`.
+15. `runtime/`: só no pacote do Windows, Node portátil em `runtime\node` e Pi portátil em `runtime\pi`; fora do Git.
+16. `test/`: 138 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
@@ -132,6 +142,9 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 13. A pesquisa agora inclui os sites cadastrados manualmente em `sites` na coleta de fontes e itens, além das notícias.
 14. Extras de modelo em provedores: campos extras de topo são editados em textarea JSON por modelo; extras dentro de `cost` não têm editor e continuam preservados, exibidos em nota. Chaves reservadas e `__proto__`/`prototype`/`constructor` são recusadas com mensagem própria.
 15. Compartilhamento da memória: `memory.shared` vem ligado por padrão para manter o comportamento com o Pi. Desligar copia o conteúdo atual para `data/memory` se a pasta privada estiver vazia, sem modificar `~/.pi/agent`; religar usa a memória do Pi como está e preserva a cópia privada. Proatividade e brief passaram a vir ligados por padrão; `false` explícito continua desligando, inclusive nos `config.json` existentes.
+16. Node e Pi viajam dentro do zip em `runtime\`, fora do Git; o clone do repositório continua usando Node e Pi da máquina. O login do provider continua em `~/.pi/agent`, que não dá para embutir no pacote.
+17. O relay do navegador só é iniciado pelo launcher ou à mão; o servidor HTTP não o sobe sozinho. A porta e o perfil do relay vêm de `browser.relayUrl` em `config.json` (e de `browser.profile` para o perfil quando `--profile` não é passado). O primeiro uso de `/open` abre o navegador; sem Edge/Chrome instalado, o relay devolve 503 com mensagem clara.
+18. As releases `v1.0.0` (zip mínimo, sem runtime) e `v1.0.1` (zip com Node e Pi embutidos e relay no repositório) coexistem; o asset de ambas é `OPIN-BOT-windows.zip` e `releases/latest` aponta para a `v1.0.1`.
 
 ## Estado de verificação
 
@@ -146,15 +159,21 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 9. Ações do chat e nova interface validadas em 27/12/2026 com navegador real (`agent-browser`) em servidor temporário na porta 4798 com Pi falso: chip de pedido rápido enviou mensagem, o modelo respondeu com bloco `~~~opin`, o tema foi para claro, o acento para verde, o nome para Zeca (título `Zeca · OPIN BOT`), o mascote para foguete e o cartão "Alterações aplicadas no OPIN BOT" listou Tema atualizado, Aparência atualizada e Nome atualizado. Em Configurações, Geral, o seletor de aparência mostrou os seis mascotes, Foguete marcado após o chat e o clique em Núcleo aplicou e gravou `ui.mascot` no estado.
 10. `scripts/package-release.ps1` recompilou `OPIN BOT.exe` e gerou `dist/OPIN-BOT-windows.zip` (174 KB) com `OPIN BOT.exe` e `server.mjs` na raiz, sem `data/`, `config.json` nem `.git`; o zip foi extraído, configurado na porta 4795 e o servidor extraído respondeu 200 em `/api/state` e `/` com o seletor de aparência e os chips no app.
 
+11. Relay do navegador validado em 27/12/2026 com Edge real em `scripts\browser-relay.mjs` (porta 19991, perfil `relaytest`, removido depois): 14 verificações passando, incluindo `/health`, `/tabs` vazio antes do navegador, `/open`, listagem da aba, `/read`, `/type` + `/submit` pelo formulário e pelo botão, `/click` em link navegando, seletor inexistente e aba inexistente com erro claro, URL `file://` rejeitada com 400 e leitura de `https://example.com`; nenhum processo ou perfil sobrou.
+12. Launcher recompilado e testado por reflexão em 27/12/2026 sobre o stage extraído: `FindNode` devolveu `runtime\node\node.exe` do stage, `ReadRelayUrl` devolveu `http://127.0.0.1:19993` e `EnsureRelay` subiu o relay, respondendo 200 em `/health` (processo encerrado depois).
+13. Pacote extraído (`tar.exe -xf`, 14,9 s) com `runtime\node\node.exe` v24.13.0, Pi embutido `--version` 1.11.0, `defaultPiCommand()` resolvendo para `runtime\node\node.exe` + `runtime\pi\dist\bundle\cli.js` do stage e servidor subido com o Node embutido respondendo 200 em `/api/state`, `/` e `/api/permissions` na porta 4795.
+14. Teste real do Pi com o runtime embutido: `runtime\node\node.exe --test test\pi.test.mjs` com `PI_BIN` no `cli.js` do stage, 4 testes passando, 0 falhando, cerca de 131 s, exit 0.
+15. Suíte rápida rodada de novo em 27/12/2026: 138 passando, 0 falhando; `node --check` ok em `server.mjs`, `lib\pi.mjs` e `scripts\browser-relay.mjs`; `build-launcher.ps1` exit 0 e os `.ps1` alterados com parse ok.
+16. `scripts\package-release.ps1` passou a usar bsdtar (`%WINDIR%\System32\tar.exe -a -c -f`), que gerou o zip em cerca de 154 s contra 448 s do `Compress-Archive`; o zip do pacote ficou com 65.172.733 bytes, 16.113 entradas, 199,6 MB descompactados, com os arquivos obrigatórios e zero entradas proibidas. O pacote final com os READMEs novos foi gerado de novo e conferido antes da release `v1.0.1`.
+
 ## O que falta
 
-1. O relay de navegador não vem no repositório e não está conectado. Sem ele, as ações de navegador falham de forma explícita.
-2. Gmail, redes sociais, Telegram e compras não estão conectados.
-3. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
-4. Extras dentro de `cost` em provedores são preservados e exibidos em nota, mas não têm editor dedicado; só os extras de topo do modelo são editáveis em JSON.
-5. Excluir uma conversa paralela apaga as sessões Pi daquela conversa até 3 níveis abaixo de `~/.pi/agent/sessions`; sessões fora dessa profundidade não são alcançadas.
-6. O pacote do Windows ainda exige Node 22 ou superior e o Pi instalados na máquina; o zip não embute Node nem dependências.
-7. O relay de navegador continua fora do repositório; integrações externas (Gmail, redes sociais, Telegram, compras) seguem pendentes.
+1. Gmail, redes sociais, Telegram e compras não estão conectados: faltam credenciais.
+2. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
+3. Extras dentro de `cost` em provedores são preservados e exibidos em nota, mas não têm editor dedicado; só os extras de topo do modelo são editáveis em JSON.
+4. Excluir uma conversa paralela apaga as sessões Pi daquela conversa até 3 níveis abaixo de `~/.pi/agent/sessions`; sessões fora dessa profundidade não são alcançadas.
+5. O login do provider Pi continua em `~/.pi/agent` e não vai dentro do zip; quem baixar o pacote precisa autenticar ao menos um provider no Pi uma vez.
+6. O relay do navegador depende de Edge ou Chrome instalados; sem nenhum dos dois, as ações de navegador falham com erro explícito e o resto do OPIN BOT funciona.
 
 ## Armadilhas
 
@@ -170,3 +189,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 10. A tarefa do watchdog deve ser registrada por `scripts\install-watchdog.ps1`; ela aponta para `scripts\watchdog.ps1` via `powershell.exe`. Não aponte a tarefa para `watchdog-hidden.vbs`, que não existe no projeto e faz o Windows Script Host mostrar erro a cada 5 minutos.
 11. A release publicada precisa usar o asset `OPIN-BOT-windows.zip` em `https://github.com/KelvinOliveiraCode/opin-bot/releases/latest`; é o nome que os READMEs linkam.
 12. O modelo só altera o OPIN BOT pelo bloco `~~~opin`; nada fora da lista fechada de `lib/chatActions.mjs` é aceito. Ao adicionar ação nova, atualize `CHAT_ACTION_NAMES`, `CHAT_ACTIONS_GUIDE` e `applyChatActions` juntos.
+13. `runtime/` é só do pacote do Windows e fica fora do Git; nunca versione Node ou Pi em `runtime\`. O `package-release.ps1` escolhe `OPIN_NODE_EXE`/`OPIN_PI_DIR`, depois `runtime\` do repositório, depois Node em Program Files e Pi em `%APPDATA%\npm`. No clone, rode a suíte com o Node do sistema; no pacote extraído, com `runtime\node\node.exe`.
+14. A porta do relay vem de `browser.relayUrl` em `config.json` e o perfil de `browser.profile`; testes do relay usam porta alternativa (19991, 19993) e perfil descartável para não colidir com o relay real em 19988 nem sujar `data\browser-profile\main`. O relay só abre o navegador no primeiro `/open`; encerrar o relay com `taskkill /T` mata o Edge filho.
+15. O zip da release leva `config.json` fora e `runtime/` dentro; não copie `runtime/` do pacote de volta para o repositório (já está no `.gitignore`). Ao sincronizar o Desktop, exclua `.git`, `data` e `dist` e preserve `config.json`, sem copiar `runtime/` da máquina de desenvolvimento.
+16. A porta 4780 é do servidor do Desktop; os testes do pacote extraído usaram a porta 4795 em `config.json` temporário, depois removido.
