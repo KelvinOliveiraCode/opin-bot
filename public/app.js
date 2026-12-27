@@ -30,6 +30,12 @@ var briefTimesDraft = [];
 var newsTimesSig = "";
 var briefTimesSig = "";
 var notifPanelOpen = false;
+var activeArtifactId = "";
+var artifactDetail = null;
+var artifactFile = "";
+var artifactEditingId = "";
+var artifactDraftFiles = [];
+var artifactDetailLoading = "";
 
 var lightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
@@ -114,6 +120,23 @@ function api(path, options) {
 function artifactHref(id) {
   var base = "/api/artifacts/" + encodeURIComponent(id);
   return remoteToken ? base + "?token=" + encodeURIComponent(remoteToken) : base;
+}
+
+function artifactFileHref(id, filePath, download) {
+  var url = "/api/artifacts/" + encodeURIComponent(id) + "/file?path=" + encodeURIComponent(filePath || "") + (download ? "&download=1" : "");
+  if (remoteToken) url += "&token=" + encodeURIComponent(remoteToken);
+  return url;
+}
+
+function artifactOpenControl(label, id, cls) {
+  var a = el("a", cls || "copy-btn", label);
+  a.href = artifactHref(id);
+  a.addEventListener("click", function (ev) {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    ev.preventDefault();
+    openArtifact(id);
+  });
+  return a;
 }
 
 function postJSON(path, body, method) {
@@ -277,6 +300,7 @@ function switchView(name) {
     else btns[j].removeAttribute("aria-current");
   }
   if (name === "config") loadModels(false);
+  if (name === "artefatos") renderArtifacts();
   if (name === "conversa") {
     nearBottom = true;
     scrollChatToBottom();
@@ -496,11 +520,7 @@ function renderChat() {
     var actions = el("div", "msg-actions");
     actions.appendChild(messageActionButton("Copiar", function () { copyText(m.text, this); }));
     if (m.artifactId) {
-      var link = el("a", "copy-btn", "Abrir artefato");
-      link.href = artifactHref(m.artifactId);
-      link.target = "_blank";
-      link.rel = "noopener";
-      actions.appendChild(link);
+      actions.appendChild(artifactOpenControl("Abrir artefato", m.artifactId));
     } else {
       actions.appendChild(messageActionButton("Salvar artefato", function () {
         saveMessageArtifact(m, this);
@@ -586,11 +606,7 @@ function renderCard(card, m) {
   (card.lines || []).forEach(function (line) { list.appendChild(el("li", null, line)); });
   box.appendChild(list);
   if (m && m.artifactId) {
-    var a = el("a", "card-link", "Abrir artefato");
-    a.href = artifactHref(m.artifactId);
-    a.target = "_blank";
-    a.rel = "noopener";
-    box.appendChild(a);
+    box.appendChild(artifactOpenControl("Abrir artefato", m.artifactId, "card-link"));
   }
   return box;
 }
@@ -1045,11 +1061,48 @@ function openDrawer() {
 function closeDrawer() {
   var drawer = byId("threads-drawer");
   if (!drawer || drawer.hidden) return;
+  var active = document.activeElement;
+  var wasInside = !!(active && drawer.contains(active));
   drawer.hidden = true;
   byId("drawer-scrim").hidden = true;
   var toggle = byId("threads-toggle");
   toggle.setAttribute("aria-expanded", "false");
-  if (document.activeElement && drawer.contains(document.activeElement)) toggle.focus();
+  if (wasInside) toggle.focus();
+}
+
+function focusableElements(container) {
+  if (!container) return [];
+  var nodes = container.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  var out = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    if (node.hidden || node.getClientRects().length === 0) continue;
+    out.push(node);
+  }
+  return out;
+}
+
+function trapFocusIn(ev, container) {
+  var items = focusableElements(container);
+  if (!items.length) {
+    ev.preventDefault();
+    return;
+  }
+  var first = items[0];
+  var last = items[items.length - 1];
+  var active = document.activeElement;
+  var inside = container.contains(active);
+  if (ev.shiftKey) {
+    if (!inside || active === first) {
+      ev.preventDefault();
+      last.focus();
+    }
+  } else if (!inside || active === last) {
+    ev.preventDefault();
+    first.focus();
+  }
 }
 
 function renderThreads() {
@@ -1347,15 +1400,29 @@ function renderMemory() {
 }
 
 function updateGoal(id, body) {
+  var fb = byId("goal-feedback");
+  setFeedback(fb, "");
   postJSON("/api/goals/" + encodeURIComponent(id), body, "PATCH")
-    .then(function () { return refreshState(); })
-    .catch(function () {});
+    .then(function () {
+      setFeedback(fb, "Meta atualizada");
+      return refreshState();
+    })
+    .catch(function (err) {
+      setFeedback(fb, err && err.message ? err.message : "Falha ao atualizar a meta", true);
+    });
 }
 
 function deleteGoal(id) {
+  var fb = byId("goal-feedback");
+  setFeedback(fb, "");
   api("/api/goals/" + encodeURIComponent(id), { method: "DELETE" })
-    .then(function () { return refreshState(); })
-    .catch(function () {});
+    .then(function () {
+      setFeedback(fb, "Meta excluída");
+      return refreshState();
+    })
+    .catch(function (err) {
+      setFeedback(fb, err && err.message ? err.message : "Falha ao excluir a meta", true);
+    });
 }
 
 function goalItem(goal, group) {
@@ -1585,16 +1652,21 @@ function cloneProviderModel(model) {
   return out;
 }
 
-function providerModelExtraKeys(model) {
-  var keys = Object.keys(model || {}).filter(function (key) {
-    return PROVIDER_MODEL_KEYS.indexOf(key) === -1;
+function providerModelTopExtras(model) {
+  var out = {};
+  Object.keys(model || {}).forEach(function (key) {
+    if (PROVIDER_MODEL_KEYS.indexOf(key) !== -1) return;
+    if (key === "__proto__" || key === "prototype" || key === "constructor") return;
+    out[key] = model[key];
   });
-  if (model && model.cost && typeof model.cost === "object") {
-    Object.keys(model.cost).forEach(function (key) {
-      if (PROVIDER_COST_FIELDS.map(function (d) { return d.key; }).indexOf(key) === -1) keys.push("cost." + key);
-    });
-  }
-  return keys;
+  return out;
+}
+
+function providerModelCostExtraKeys(model) {
+  if (!model || !model.cost || typeof model.cost !== "object" || Array.isArray(model.cost)) return [];
+  return Object.keys(model.cost).filter(function (key) {
+    return ["input", "output", "cacheRead", "cacheWrite"].indexOf(key) === -1;
+  });
 }
 
 function providerModelField(labelText, inputEl, id) {
@@ -1687,9 +1759,25 @@ function buildProviderModelRow(model, index) {
   });
   row.appendChild(grid);
 
-  var extras = providerModelExtraKeys(m);
-  if (extras.length) {
-    row.appendChild(el("p", "hint model-extra-note", "Campos extras preservados: " + extras.join(", ")));
+  var extrasField = el("div", "field model-extras-field");
+  var extrasLabel = el("label", null, "Campos extras (JSON)");
+  extrasLabel.setAttribute("for", "provider-model-" + index + "-extras");
+  var extrasArea = document.createElement("textarea");
+  extrasArea.id = "provider-model-" + index + "-extras";
+  extrasArea.className = "model-extras";
+  extrasArea.rows = 2;
+  extrasArea.spellcheck = false;
+  extrasArea.placeholder = '{"campoExtra": "valor"}';
+  extrasArea.setAttribute("data-field", "extras");
+  var topExtras = providerModelTopExtras(m);
+  extrasArea.value = Object.keys(topExtras).length ? JSON.stringify(topExtras, null, 2) : "";
+  extrasField.appendChild(extrasLabel);
+  extrasField.appendChild(extrasArea);
+  row.appendChild(extrasField);
+
+  var costExtras = providerModelCostExtraKeys(m);
+  if (costExtras.length) {
+    row.appendChild(el("p", "hint model-extra-note", "Campos de custo extras preservados: " + costExtras.join(", ")));
   }
   return row;
 }
@@ -1711,7 +1799,8 @@ function collectProviderModelRows() {
   var box = byId("provider-model-rows");
   var out = [];
   var invalid = false;
-  if (!box) return { models: out, invalid: invalid };
+  var invalidMessage = "";
+  if (!box) return { models: out, invalid: invalid, invalidMessage: invalidMessage };
   var rows = box.querySelectorAll(".model-row");
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
@@ -1766,9 +1855,38 @@ function collectProviderModelRows() {
     });
     if (Object.keys(cost).length) base.cost = cost;
     else delete base.cost;
+
+    var extrasEl = row.querySelector('[data-field="extras"]');
+    var extrasRaw = extrasEl ? extrasEl.value.trim() : "";
+    Object.keys(providerModelTopExtras(base)).forEach(function (key) { delete base[key]; });
+    if (extrasRaw) {
+      var parsed;
+      var parseOk = true;
+      try {
+        parsed = JSON.parse(extrasRaw);
+      } catch (e) {
+        parseOk = false;
+      }
+      if (!parseOk || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        invalid = true;
+        invalidMessage = invalidMessage || "Campos extras do modelo precisam ser um objeto JSON";
+      } else {
+        Object.keys(parsed).forEach(function (key) {
+          if (key === "__proto__" || key === "prototype" || key === "constructor" || PROVIDER_MODEL_KEYS.indexOf(key) !== -1) {
+            invalid = true;
+            invalidMessage = invalidMessage || "Campo extra não permitido: " + key;
+            return;
+          }
+          base[key] = parsed[key];
+        });
+      }
+    }
     out.push(base);
   }
-  return { models: out, invalid: invalid };
+  if (invalid && !invalidMessage) {
+    invalidMessage = "Confira os números do modelo: contexto e saída acima de zero, custos iguais ou maiores que zero";
+  }
+  return { models: out, invalid: invalid, invalidMessage: invalidMessage };
 }
 
 function providerModelRowHasContent(model) {
@@ -1778,7 +1896,9 @@ function providerModelRowHasContent(model) {
     model.maxTokens != null ||
     model.cost ||
     model.reasoning ||
-    (Array.isArray(model.input) && model.input.indexOf("image") !== -1)
+    (Array.isArray(model.input) && model.input.indexOf("image") !== -1) ||
+    Object.keys(providerModelTopExtras(model)).length > 0 ||
+    providerModelCostExtraKeys(model).length > 0
   ));
 }
 
@@ -2445,11 +2565,7 @@ function renderResearch() {
     if (job.summary) li.appendChild(el("pre", "research-summary", job.summary));
     var actions = el("div", "goal-actions");
     if (job.artifactId) {
-      var link = el("a", "btn mini", "Abrir relatório");
-      link.href = artifactHref(job.artifactId);
-      link.target = "_blank";
-      link.rel = "noopener";
-      actions.appendChild(link);
+      actions.appendChild(artifactOpenControl("Abrir relatório", job.artifactId, "btn mini"));
     }
     var del = el("button", "btn mini", "Excluir");
     del.type = "button";
@@ -2666,6 +2782,653 @@ function renderHandoff() {
   }
 }
 
+// ---------- artefatos ----------
+
+var ARTIFACT_KIND_LABELS = {
+  nota: "Nota",
+  relatorio: "Relatório",
+  codigo: "Código",
+  site: "Mini site"
+};
+
+var ARTIFACT_MIME_MAP = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+
+function artifactKindLabel(kind) {
+  return ARTIFACT_KIND_LABELS[kind] || kind || "Artefato";
+}
+
+function artifactMimeFor(filePath) {
+  var lower = String(filePath || "").toLowerCase();
+  var dot = lower.lastIndexOf(".");
+  var ext = dot !== -1 ? lower.slice(dot) : "";
+  return (ARTIFACT_MIME_MAP[ext] || "text/plain; charset=utf-8").replace(/;\s+/g, ";");
+}
+
+function artifactIsHtml(filePath) {
+  return /\.html?$/i.test(String(filePath || ""));
+}
+
+function artifactDefaultPath(kind) {
+  if (kind === "site") return "index.html";
+  if (kind === "codigo") return "index.txt";
+  return "index.md";
+}
+
+function artifactFilesOfDetail(detail) {
+  if (!detail) return [];
+  if (Array.isArray(detail.files) && detail.files.length) {
+    return detail.files.map(function (file) {
+      return { path: String(file.path || ""), content: String(file.content || "") };
+    });
+  }
+  return [{ path: artifactDefaultPath(detail.kind), content: String(detail.content || "") }];
+}
+
+function artifactEntryPath(detail) {
+  var files = artifactFilesOfDetail(detail);
+  if (!files.length) return "";
+  if (detail && detail.entry) {
+    for (var i = 0; i < files.length; i++) {
+      if (files[i].path === detail.entry) return detail.entry;
+    }
+  }
+  if (detail && detail.kind === "site") {
+    for (var j = 0; j < files.length; j++) {
+      if (artifactIsHtml(files[j].path)) return files[j].path;
+    }
+  }
+  return files[0].path;
+}
+
+function artifactActiveFile(detail) {
+  if (!detail) return null;
+  var files = artifactFilesOfDetail(detail);
+  if (!files.length) return null;
+  for (var i = 0; i < files.length; i++) {
+    if (files[i].path === artifactFile) return files[i];
+  }
+  var entry = artifactEntryPath(detail);
+  for (var j = 0; j < files.length; j++) {
+    if (files[j].path === entry) return files[j];
+  }
+  return files[0];
+}
+
+function artifactFindByPath(files, filePath) {
+  for (var i = 0; i < files.length; i++) {
+    if (files[i].path === filePath) return files[i];
+  }
+  return null;
+}
+
+function artifactResolveRelative(basePath, ref, files) {
+  var clean = String(ref || "").trim();
+  if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(clean)) return "";
+  clean = clean.split("#")[0].split("?")[0];
+  if (!clean) return "";
+  try {
+    clean = decodeURIComponent(clean);
+  } catch (e) {}
+  var baseDir = String(basePath || "").split("/").slice(0, -1).join("/");
+  var combined = clean.charAt(0) === "/" ? clean.slice(1) : (baseDir ? baseDir + "/" + clean : clean);
+  var parts = [];
+  combined.split("/").forEach(function (part) {
+    if (!part || part === ".") return;
+    if (part === "..") {
+      parts.pop();
+      return;
+    }
+    parts.push(part);
+  });
+  var wanted = parts.join("/");
+  if (!wanted) return "";
+  var lower = wanted.toLowerCase();
+  for (var i = 0; i < files.length; i++) {
+    if (files[i].path === wanted || files[i].path.toLowerCase() === lower) return files[i].path;
+  }
+  return "";
+}
+
+function artifactDataUrl(file) {
+  var mime = artifactMimeFor(file.path);
+  var content = String(file.content || "");
+  if (/^data:/i.test(content.trim())) return content.trim();
+  if (mime.indexOf("image/") === 0) {
+    try {
+      return "data:" + mime + ";base64," + btoa(unescape(encodeURIComponent(content)));
+    } catch (e) {}
+  }
+  return "data:" + mime + "," + encodeURIComponent(content);
+}
+
+function inlineArtifactCss(css, cssPath, files) {
+  return String(css || "").replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, function (all, quote, ref) {
+    var resolved = artifactResolveRelative(cssPath, ref, files);
+    if (!resolved) return all;
+    var file = artifactFindByPath(files, resolved);
+    return file ? 'url("' + artifactDataUrl(file) + '")' : all;
+  });
+}
+
+function inlineArtifactAttrUrls(html, basePath, files) {
+  return html.replace(/\b(src|poster|data)\s*=\s*(["'])(.*?)\2/gi, function (all, attr, quote, ref) {
+    var resolved = artifactResolveRelative(basePath, ref, files);
+    if (!resolved) return all;
+    var file = artifactFindByPath(files, resolved);
+    if (!file) return all;
+    return attr + "=" + quote + artifactDataUrl(file) + quote;
+  });
+}
+
+function inlineArtifactStyleAttrs(html, basePath, files) {
+  return html.replace(/\bstyle\s*=\s*(["'])(.*?)\1/gi, function (all, quote, css) {
+    return "style=" + quote + inlineArtifactCss(css, basePath, files) + quote;
+  });
+}
+
+function buildSiteDocument(detail, entryPath) {
+  var files = artifactFilesOfDetail(detail);
+  var entry = artifactFindByPath(files, entryPath) || artifactActiveFile(detail);
+  if (!entry) return "<!doctype html><html><head></head><body></body></html>";
+  var html = String(entry.content || "");
+  var marker = "@@OPIN_INLINE_";
+  while (html.indexOf(marker) !== -1) marker += "_";
+  var chunks = [];
+  function stash(content) {
+    var key = marker + chunks.length + "@@";
+    chunks.push(content);
+    return key;
+  }
+
+  html = html.replace(/<link\b[^>]*>/gi, function (tag) {
+    var hrefMatch = /\bhref\s*=\s*(["'])(.*?)\1/i.exec(tag);
+    if (!hrefMatch) return tag;
+    var resolved = artifactResolveRelative(entry.path, hrefMatch[2], files);
+    var file = resolved ? artifactFindByPath(files, resolved) : null;
+    if (!file) return tag;
+    if (/\brel\s*=\s*(["']?)[^"'>]*stylesheet/i.test(tag)) {
+      var css = inlineArtifactCss(file.content, file.path, files).replace(/<\/style/gi, "<\\/style");
+      return stash("<style>" + css + "</style>");
+    }
+    if (/\brel\s*=\s*(["']?)[^"'>]*icon/i.test(tag)) {
+      return '<link rel="icon" href="' + artifactDataUrl(file) + '">';
+    }
+    return tag;
+  });
+
+  html = html.replace(/<script\b([^>]*)>\s*<\/script>/gi, function (tag, attrs) {
+    var srcMatch = /\bsrc\s*=\s*(["'])(.*?)\1/i.exec(attrs);
+    if (!srcMatch) return tag;
+    var resolved = artifactResolveRelative(entry.path, srcMatch[2], files);
+    var file = resolved ? artifactFindByPath(files, resolved) : null;
+    if (!file) return tag;
+    var js = String(file.content || "").replace(/<\/script/gi, "<\\/script");
+    var typeMatch = /\btype\s*=\s*(["'])(.*?)\1/i.exec(attrs);
+    var typeAttr = typeMatch ? ' type="' + typeMatch[2].replace(/"/g, "&quot;") + '"' : "";
+    return stash("<script" + typeAttr + ">" + js + "</script>");
+  });
+
+  html = inlineArtifactAttrUrls(html, entry.path, files);
+  html = inlineArtifactStyleAttrs(html, entry.path, files);
+
+  for (var i = 0; i < chunks.length; i++) {
+    html = html.split(marker + i + "@@").join(chunks[i]);
+  }
+
+  var csp = "default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline' data:; script-src 'unsafe-inline' data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+  var metaTag = '<meta http-equiv="Content-Security-Policy" content="' + csp + '">';
+  if (/<head\b[^>]*>/i.test(html)) {
+    html = html.replace(/<head\b[^>]*>/i, function (match) { return match + "\n" + metaTag; });
+  } else if (/<html\b[^>]*>/i.test(html)) {
+    html = html.replace(/<html\b[^>]*>/i, function (match) { return match + "\n<head>" + metaTag + "</head>"; });
+  } else {
+    html = metaTag + "\n" + html;
+  }
+  return html;
+}
+
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdown(text) {
+  var raw = String(text == null ? "" : text);
+  var parts = raw.split(/(`[^`]*`)/g);
+  var out = "";
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (part.length >= 2 && part.charAt(0) === "`" && part.charAt(part.length - 1) === "`") {
+      out += "<code>" + escapeHtml(part.slice(1, -1)) + "</code>";
+      continue;
+    }
+    var s = escapeHtml(part);
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (all, label, href) {
+      var decoded = href.replace(/&amp;/g, "&");
+      if (!/^(https?:|mailto:|#|\/)/i.test(decoded)) return all;
+      return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + "</a>";
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    out += s;
+  }
+  return out;
+}
+
+function renderMarkdown(text) {
+  var lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  var html = [];
+  var para = [];
+  var list = null;
+  function flushPara() {
+    if (!para.length) return;
+    html.push("<p>" + renderInlineMarkdown(para.join("\n")) + "</p>");
+    para = [];
+  }
+  function flushList() {
+    if (!list) return;
+    html.push("<" + list.tag + ">" + list.items.map(function (item) {
+      return "<li>" + renderInlineMarkdown(item) + "</li>";
+    }).join("") + "</" + list.tag + ">");
+    list = null;
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var fence = /^\s*(```|~~~)\s*([\w+-]*)\s*$/.exec(line);
+    if (fence) {
+      flushPara();
+      flushList();
+      var code = [];
+      i++;
+      while (i < lines.length && !new RegExp("^\\s*" + fence[1] + "\\s*$").test(lines[i])) {
+        code.push(lines[i]);
+        i++;
+      }
+      html.push('<pre class="artifact-md-code"><code>' + escapeHtml(code.join("\n")) + "</code></pre>");
+      continue;
+    }
+    if (!line.trim()) {
+      flushPara();
+      flushList();
+      continue;
+    }
+    var heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      flushPara();
+      flushList();
+      var level = Math.min(6, heading[1].length + 2);
+      html.push("<h" + level + ">" + renderInlineMarkdown(heading[2]) + "</h" + level + ">");
+      continue;
+    }
+    var ul = /^\s*[-*+]\s+(.*)$/.exec(line);
+    var ol = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      flushPara();
+      var tag = ul ? "ul" : "ol";
+      if (!list || list.tag !== tag) {
+        flushList();
+        list = { tag: tag, items: [] };
+      }
+      list.items.push(ul ? ul[1] : ol[2]);
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      flushPara();
+      flushList();
+      html.push("<blockquote>" + renderInlineMarkdown(line.replace(/^\s*>\s?/, "")) + "</blockquote>");
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      flushPara();
+      flushList();
+      html.push("<hr>");
+      continue;
+    }
+    flushList();
+    para.push(line);
+  }
+  flushPara();
+  flushList();
+  return html.join("\n");
+}
+
+function renderArtifacts() {
+  var list = byId("artifact-list");
+  if (list) {
+    list.textContent = "";
+    var items = (state && state.artifacts) || [];
+    if (!items.length) {
+      list.appendChild(el("li", "empty", "Nenhum artefato ainda. Crie um aqui ou peça ao bot para montar um."));
+    } else {
+      items.forEach(function (item) {
+        var li = el("li", "artifact-item");
+        var open = el("button", "artifact-open" + (item.id === activeArtifactId ? " active" : ""));
+        open.type = "button";
+        open.appendChild(el("span", "artifact-item-title", item.title || "Artefato"));
+        var bits = [artifactKindLabel(item.kind)];
+        if (item.fileCount) bits.push(item.fileCount + (item.fileCount === 1 ? " arquivo" : " arquivos"));
+        if (item.updatedAt) bits.push(formatDate(item.updatedAt));
+        open.appendChild(el("span", "artifact-item-meta", bits.join(" · ")));
+        open.addEventListener("click", function () { openArtifact(item.id); });
+        li.appendChild(open);
+        list.appendChild(li);
+      });
+    }
+  }
+  renderArtifactViewer();
+}
+
+function renderArtifactViewer() {
+  var viewer = byId("artifact-viewer");
+  if (!viewer) return;
+  var form = byId("artifact-form");
+  if (!activeArtifactId || (form && !form.hidden)) {
+    viewer.hidden = true;
+    return;
+  }
+  viewer.hidden = false;
+  var summary = ((state && state.artifacts) || []).filter(function (a) {
+    return a.id === activeArtifactId;
+  })[0] || null;
+  var detail = artifactDetail && artifactDetail.id === activeArtifactId ? artifactDetail : null;
+  byId("artifact-viewer-kind").textContent = artifactKindLabel((detail && detail.kind) || (summary && summary.kind));
+  byId("artifact-viewer-title").textContent = (detail && detail.title) || (summary && summary.title) || "Artefato";
+  var tabs = byId("artifact-tabs");
+  var frameWrap = byId("artifact-frame-wrap");
+  var frame = byId("artifact-frame");
+  var codeEl = byId("artifact-code");
+  var mdEl = byId("artifact-markdown");
+  var meta = byId("artifact-viewer-meta");
+  tabs.textContent = "";
+  frameWrap.hidden = true;
+  frame.removeAttribute("srcdoc");
+  codeEl.hidden = true;
+  codeEl.textContent = "";
+  mdEl.hidden = true;
+  mdEl.innerHTML = "";
+  if (!detail) {
+    meta.textContent = artifactDetailLoading === activeArtifactId ? "Carregando artefato..." : "";
+    return;
+  }
+
+  var files = artifactFilesOfDetail(detail);
+  var entryPath = artifactEntryPath(detail);
+  var activePath = "";
+  for (var i = 0; i < files.length; i++) {
+    if (files[i].path === artifactFile) activePath = artifactFile;
+  }
+  if (!activePath) activePath = entryPath;
+  var active = artifactFindByPath(files, activePath);
+  if (!active && files.length) {
+    active = files[0];
+    activePath = active.path;
+  }
+
+  files.forEach(function (file) {
+    var tab = el("button", "artifact-tab" + (file.path === activePath ? " active" : ""), file.path);
+    tab.type = "button";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", file.path === activePath ? "true" : "false");
+    tab.addEventListener("click", function () {
+      artifactFile = file.path;
+      renderArtifactViewer();
+    });
+    tabs.appendChild(tab);
+  });
+
+  var info = [files.length === 1 ? "1 arquivo" : files.length + " arquivos"];
+  if (entryPath) info.push("entrada: " + entryPath);
+  if (detail.language) info.push(detail.language);
+  if (detail.updatedAt) info.push("atualizado em " + formatDate(detail.updatedAt));
+  meta.textContent = info.join(" · ");
+  if (!active) return;
+
+  if (detail.kind === "site" && artifactIsHtml(active.path)) {
+    frameWrap.hidden = false;
+    frame.title = "Prévia de " + (detail.title || "site");
+    frame.srcdoc = buildSiteDocument(detail, active.path);
+    return;
+  }
+  if ((detail.kind === "nota" || detail.kind === "relatorio") && !artifactIsHtml(active.path)) {
+    mdEl.hidden = false;
+    mdEl.innerHTML = renderMarkdown(active.content);
+    return;
+  }
+  codeEl.hidden = false;
+  codeEl.textContent = active.content;
+}
+
+function loadArtifactDetail(id) {
+  if (!id) return Promise.resolve();
+  return api("/api/artifacts/" + encodeURIComponent(id) + "?format=json")
+    .then(function (detail) {
+      if (artifactDetailLoading !== id || activeArtifactId !== id) return;
+      artifactDetailLoading = "";
+      if (!detail || !detail.id) return;
+      artifactDetail = detail;
+      var files = artifactFilesOfDetail(detail);
+      var keep = artifactFile && files.some(function (file) { return file.path === artifactFile; });
+      if (!keep) artifactFile = artifactEntryPath(detail);
+      renderArtifacts();
+    })
+    .catch(function () {
+      if (artifactDetailLoading !== id) return;
+      artifactDetailLoading = "";
+      setFeedback(byId("artifact-feedback"), "Falha ao carregar o artefato", true);
+      renderArtifacts();
+    });
+}
+
+function openArtifact(id) {
+  if (!id) return;
+  activeArtifactId = id;
+  artifactFile = "";
+  artifactEditingId = "";
+  if (!artifactDetail || artifactDetail.id !== id) artifactDetail = null;
+  artifactDetailLoading = id;
+  var form = byId("artifact-form");
+  if (form) form.hidden = true;
+  setFeedback(byId("artifact-feedback"), "");
+  if (activeView !== "artefatos") switchView("artefatos");
+  else renderArtifacts();
+  loadArtifactDetail(id);
+}
+
+function artifactCurrentFile() {
+  var detail = artifactDetail && artifactDetail.id === activeArtifactId ? artifactDetail : null;
+  return detail ? artifactActiveFile(detail) : null;
+}
+
+function deleteActiveArtifact() {
+  if (!activeArtifactId) return;
+  var title = (artifactDetail && artifactDetail.title) || "este artefato";
+  if (!window.confirm('Excluir "' + title + '"? O artefato e todos os arquivos serão apagados.')) return;
+  var id = activeArtifactId;
+  api("/api/artifacts/" + encodeURIComponent(id), { method: "DELETE" })
+    .then(function () {
+      if (activeArtifactId === id) {
+        activeArtifactId = "";
+        artifactDetail = null;
+        artifactFile = "";
+        artifactDetailLoading = "";
+      }
+      setFeedback(byId("artifact-feedback"), "Artefato excluído");
+      return refreshState();
+    })
+    .catch(function (err) {
+      setFeedback(byId("artifact-feedback"), err && err.message ? err.message : "Falha ao excluir o artefato", true);
+    });
+}
+
+function renderArtifactFileEditor() {
+  var box = byId("artifact-files-editor");
+  if (!box) return;
+  box.textContent = "";
+  if (!artifactDraftFiles.length) {
+    artifactDraftFiles = [{ path: artifactDefaultPath(val("artifact-kind")), content: "" }];
+  }
+  artifactDraftFiles.forEach(function (file, index) {
+    var row = el("div", "artifact-file-row");
+    var head = el("div", "artifact-file-head");
+    var pathInput = document.createElement("input");
+    pathInput.type = "text";
+    pathInput.className = "artifact-file-path";
+    pathInput.value = file.path || "";
+    pathInput.placeholder = "caminho (ex.: index.html, style.css)";
+    pathInput.maxLength = 160;
+    pathInput.spellcheck = false;
+    pathInput.setAttribute("data-field", "path");
+    pathInput.setAttribute("aria-label", "Caminho do arquivo " + (index + 1));
+    head.appendChild(pathInput);
+    var remove = el("button", "btn mini", "Remover");
+    remove.type = "button";
+    remove.disabled = artifactDraftFiles.length <= 1;
+    remove.addEventListener("click", function () {
+      artifactDraftFiles = collectArtifactFormFiles();
+      artifactDraftFiles.splice(index, 1);
+      if (!artifactDraftFiles.length) {
+        artifactDraftFiles = [{ path: artifactDefaultPath(val("artifact-kind")), content: "" }];
+      }
+      renderArtifactFileEditor();
+    });
+    head.appendChild(remove);
+    row.appendChild(head);
+    var area = document.createElement("textarea");
+    area.className = "artifact-file-content";
+    area.rows = 8;
+    area.value = file.content || "";
+    area.placeholder = "Conteúdo do arquivo";
+    area.spellcheck = false;
+    area.setAttribute("data-field", "content");
+    area.setAttribute("aria-label", "Conteúdo de " + (file.path || "arquivo " + (index + 1)));
+    row.appendChild(area);
+    box.appendChild(row);
+  });
+}
+
+function collectArtifactFormFiles() {
+  var box = byId("artifact-files-editor");
+  var files = [];
+  if (!box) return files;
+  var rows = box.querySelectorAll(".artifact-file-row");
+  for (var i = 0; i < rows.length; i++) {
+    var pathEl = rows[i].querySelector('[data-field="path"]');
+    var contentEl = rows[i].querySelector('[data-field="content"]');
+    files.push({
+      path: pathEl ? pathEl.value.trim() : "",
+      content: contentEl ? contentEl.value : ""
+    });
+  }
+  return files;
+}
+
+function openArtifactForm(detail) {
+  var form = byId("artifact-form");
+  if (!form) return;
+  artifactEditingId = detail && detail.id ? detail.id : "";
+  byId("artifact-form-title").textContent = artifactEditingId ? "Editar artefato" : "Novo artefato";
+  byId("artifact-submit").textContent = artifactEditingId ? "Salvar alterações" : "Salvar artefato";
+  byId("artifact-title").value = detail && detail.title ? detail.title : "";
+  byId("artifact-kind").value = detail && ARTIFACT_KIND_LABELS[detail.kind] ? detail.kind : "nota";
+  byId("artifact-entry").value = detail && detail.entry ? detail.entry : "";
+  byId("artifact-language").value = detail && detail.language ? detail.language : "";
+  artifactDraftFiles = detail
+    ? artifactFilesOfDetail(detail)
+    : [{ path: artifactDefaultPath(byId("artifact-kind").value), content: "" }];
+  renderArtifactFileEditor();
+  form.hidden = false;
+  var viewer = byId("artifact-viewer");
+  if (viewer) viewer.hidden = true;
+  setFeedback(byId("artifact-form-feedback"), "");
+  var title = byId("artifact-title");
+  if (title) title.focus();
+}
+
+function addArtifactFileRow() {
+  artifactDraftFiles = collectArtifactFormFiles();
+  artifactDraftFiles.push({ path: "", content: "" });
+  renderArtifactFileEditor();
+  var box = byId("artifact-files-editor");
+  var inputs = box ? box.querySelectorAll(".artifact-file-path") : [];
+  if (inputs.length) inputs[inputs.length - 1].focus();
+}
+
+function submitArtifactForm() {
+  var fb = byId("artifact-form-feedback");
+  var title = val("artifact-title").trim();
+  if (!title) {
+    setFeedback(fb, "Informe um título", true);
+    byId("artifact-title").focus();
+    return;
+  }
+  var files = collectArtifactFormFiles().filter(function (file) {
+    return file.path || file.content;
+  });
+  if (!files.length) {
+    setFeedback(fb, "Adicione pelo menos um arquivo com conteúdo", true);
+    return;
+  }
+  for (var i = 0; i < files.length; i++) {
+    if (!files[i].path) {
+      setFeedback(fb, "Todos os arquivos precisam de um caminho", true);
+      return;
+    }
+  }
+  var payload = {
+    title: title,
+    kind: val("artifact-kind"),
+    entry: val("artifact-entry").trim(),
+    language: val("artifact-language").trim(),
+    files: files,
+    conversationId: activeConversationId
+  };
+  var editing = artifactEditingId;
+  var request = editing
+    ? postJSON("/api/artifacts/" + encodeURIComponent(editing), payload, "PATCH")
+    : postJSON("/api/artifacts", payload);
+  request
+    .then(function (saved) {
+      artifactEditingId = "";
+      var form = byId("artifact-form");
+      if (form) form.hidden = true;
+      if (saved && saved.id) {
+        activeArtifactId = saved.id;
+        artifactDetail = saved;
+        artifactFile = artifactEntryPath(saved);
+        artifactDetailLoading = "";
+      }
+      setFeedback(byId("artifact-feedback"), editing ? "Artefato atualizado" : "Artefato salvo");
+      return refreshState();
+    })
+    .catch(function (err) {
+      setFeedback(fb, err && err.message ? err.message : "Falha ao salvar o artefato", true);
+    });
+}
+
 // ---------- render geral ----------
 
 function render() {
@@ -2684,6 +3447,7 @@ function render() {
   renderGoals();
   renderIdeas();
   renderSites();
+  renderArtifacts();
   renderApprovals();
   renderResearch();
   renderActivity();
@@ -2911,6 +3675,18 @@ function setup() {
   byId("thread-main-item").addEventListener("click", function () { openConversation("main"); });
   byId("thread-search").addEventListener("input", renderThreads);
   document.addEventListener("keydown", function (ev) {
+    var gate = byId("login-gate");
+    var drawerEl = byId("threads-drawer");
+    if (ev.key === "Tab") {
+      if (gate && !gate.hidden) {
+        trapFocusIn(ev, gate);
+        return;
+      }
+      if (drawerEl && !drawerEl.hidden) {
+        trapFocusIn(ev, drawerEl);
+        return;
+      }
+    }
     if (ev.key !== "Escape") return;
     closeDrawer();
     if (notifPanelOpen) {
@@ -2945,9 +3721,30 @@ function setup() {
       .catch(function () { setFeedback(fb, "Falha ao salvar a memória", true); });
   });
 
-  // metas
+  byId("memory-promote-temp").addEventListener("click", function () {
+    var fb = byId("memory-feedback");
+    var saved = (state && state.memory) || { main: "", temp: "" };
+    var main = joinMemoryMarker(val("memory-main"), splitMemoryMarker(saved.main, MEMORY_MAIN_MARKER).marker);
+    var temp = joinMemoryMarker(val("memory-temp"), splitMemoryMarker(saved.temp, MEMORY_TEMP_MARKER).marker);
+    if (!splitMemoryMarker(temp, MEMORY_TEMP_MARKER).body.trim()) {
+      setFeedback(fb, "A memória temporária está vazia", true);
+      return;
+    }
+    postJSON("/api/memory", { main: main, temp: temp })
+      .then(function () { return postJSON("/api/memory/promote", {}); })
+      .then(function () {
+        setFeedback(fb, "Memória temporária promovida para a principal");
+        return refreshState();
+      })
+      .catch(function (err) {
+        setFeedback(fb, err && err.message ? err.message : "Falha ao promover a memória", true);
+      });
+  });
+
+  // meta criação com feedback
   byId("goal-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
+    var fb = byId("goal-feedback");
     var title = byId("goal-title");
     var detail = byId("goal-detail");
     if (!title.value.trim()) return;
@@ -2955,9 +3752,12 @@ function setup() {
       .then(function () {
         title.value = "";
         detail.value = "";
+        setFeedback(fb, "Meta adicionada");
         return refreshState();
       })
-      .catch(function () {});
+      .catch(function (err) {
+        setFeedback(fb, err && err.message ? err.message : "Falha ao adicionar a meta", true);
+      });
   });
 
   // ideias
@@ -3158,7 +3958,7 @@ function setup() {
     }
     var collected = collectProviderModelRows();
     if (collected.invalid) {
-      setFeedback(fb, "Confira os números do modelo: contexto e saída acima de zero, custos iguais ou maiores que zero", true);
+      setFeedback(fb, collected.invalidMessage || "Confira os números do modelo: contexto e saída acima de zero, custos iguais ou maiores que zero", true);
       return;
     }
     var modelsList = [];
@@ -3314,6 +4114,82 @@ function setup() {
         return refreshState();
       })
       .catch(function () { setFeedback(fb, "Falha ao esquecer", true); });
+  });
+
+  // artefatos
+  byId("artifact-new").addEventListener("click", function () {
+    artifactEditingId = "";
+    artifactDraftFiles = [];
+    openArtifactForm(null);
+  });
+  byId("artifact-add-file").addEventListener("click", function () {
+    if (byId("artifact-form").hidden) return;
+    addArtifactFileRow();
+  });
+  byId("artifact-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    submitArtifactForm();
+  });
+  byId("artifact-cancel").addEventListener("click", function () {
+    var form = byId("artifact-form");
+    if (form) form.hidden = true;
+    artifactEditingId = "";
+    artifactDraftFiles = [];
+    setFeedback(byId("artifact-form-feedback"), "");
+    renderArtifacts();
+    var newBtn = byId("artifact-new");
+    if (newBtn) newBtn.focus();
+  });
+  byId("artifact-kind").addEventListener("change", function () {
+    var kind = byId("artifact-kind").value;
+    var files = collectArtifactFormFiles();
+    if (files.length === 1 && !String(files[0].content || "").trim() && /^index\.(md|html|txt)$/i.test(files[0].path || "")) {
+      files[0].path = artifactDefaultPath(kind);
+    }
+    artifactDraftFiles = files;
+    renderArtifactFileEditor();
+    byId("artifact-entry").placeholder = artifactDefaultPath(kind);
+  });
+  byId("artifact-edit").addEventListener("click", function () {
+    if (!artifactDetail || artifactDetail.id !== activeArtifactId) {
+      setFeedback(byId("artifact-feedback"), "Aguarde o carregamento do artefato para editar", true);
+      return;
+    }
+    openArtifactForm(artifactDetail);
+  });
+  byId("artifact-download").addEventListener("click", function () {
+    var file = artifactCurrentFile();
+    if (!file || !activeArtifactId) return;
+    var link = document.createElement("a");
+    link.href = artifactFileHref(activeArtifactId, file.path, true);
+    link.download = String(file.path || "arquivo.txt").split("/").pop() || "arquivo.txt";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  });
+  byId("artifact-copy").addEventListener("click", function () {
+    var file = artifactCurrentFile();
+    var fb = byId("artifact-feedback");
+    if (!file) return;
+    var text = String(file.content || "");
+    var ok = function () { setFeedback(fb, "Conteúdo copiado"); };
+    var fail = function () { setFeedback(fb, "Falha ao copiar", true); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(ok).catch(function () {
+        if (fallbackCopy(text)) ok(); else fail();
+      });
+    } else if (fallbackCopy(text)) ok();
+    else fail();
+  });
+  byId("artifact-delete").addEventListener("click", deleteActiveArtifact);
+  byId("artifact-close").addEventListener("click", function () {
+    activeArtifactId = "";
+    artifactDetail = null;
+    artifactFile = "";
+    artifactDetailLoading = "";
+    var form = byId("artifact-form");
+    if (form) form.hidden = true;
+    renderArtifacts();
   });
 
   // tarefas

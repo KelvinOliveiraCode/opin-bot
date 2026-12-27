@@ -27,13 +27,13 @@ node server.mjs
 cd "$env:USERPROFILE\Desktop\OPIN BOT"
 node server.mjs
 
-# Suíte rápida, sem o teste real do Pi (123 testes)
+# Suíte rápida, sem o teste real do Pi (128 testes)
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 
 # Teste real do Pi, leva cerca de dois minutos e depende de rede e provider (4 testes)
 node --test test/pi.test.mjs
 
-# Suíte completa (127 testes com provider disponível)
+# Suíte completa (132 testes com provider disponível)
 node --test
 
 # Início automático, watchdog e launcher
@@ -84,7 +84,10 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 34. Especialistas: 12 padrão, incluindo Geral (`exp_geral`), que é o padrão da conversa e não pode ser excluído (DELETE retorna 400). Ao excluir um especialista em uso, a conversa volta para `exp_geral`.
 35. Effort e capacidades: `model.effort` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, padrão `medium`) vira `--thinking` no Pi e invalidar o effort reseta o Pi. A UI mostra as capacidades do modelo (texto, visão e contexto) e permite trocar o effort.
 36. Temas e identidade visual: 9 temas (`claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel`, `contraste`) e 10 acentos (inclui `vermelho` e `ciano`). `public/logo.svg` e `public/favicon.svg` são servidos como favicon e apple-touch-icon.
-37. Testes em `test/features.test.mjs`: provedores (CRUD, máscara, cache, preservação de `maxTokens`, `reasoning`, custos e campos extras), anexos (upload, rejeição, caminho no prompt), notificações, agendador multi-slot, effort e `sourceMode`. Total rápido 123 e completo 127.
+37. Testes em `test/features.test.mjs`: provedores (CRUD, máscara, cache, preservação de `maxTokens`, `reasoning`, custos e campos extras), anexos (upload, rejeição, caminho no prompt), notificações, agendador multi-slot, effort e `sourceMode`. Total rápido 128 e completo 132.
+38. Artefatos completos com vários arquivos: `kind` em `nota`, `relatorio`, `codigo` e `site`; `files[]` com `{path, content}`, `entry`, `language` e `updatedAt`. Limites: 40 arquivos, 200 KB por arquivo, 600 KB no total, 100 artefatos. Caminhos validados por `cleanArtifactPath` (rejeita `..`, absolutos, unidade, caracteres proibidos e ponto/espaço no fim); duplicatas e o entry de site (precisa ser `.html`/`.htm`) são conferidos. `POST /api/artifacts`, `GET /api/artifacts/:id` (markdown para nota e relatório, HTML isento em sandbox para site, texto plano para código; `?format=json` devolve o artefato completo), `GET /api/artifacts/:id/file?path=&download=1`, `PATCH` e `DELETE /api/artifacts/:id`.
+39. Mini sites na interface: nova view Artefatos no rail, com lista, visualizador por abas de arquivo, prévia de site em `iframe` isolado (`sandbox="allow-scripts"` e CSP sem rede) montada no cliente por `buildSiteDocument` (inlina CSS, JS, imagens e fontes locais em `srcdoc`), código com copiar e baixar, markdown renderizado, formulário de criação e edição com editor de arquivos por linha. O `buildPersona` ensina o bloco cercado `~~~artifact` ou ```artifact com cabeçalhos `title/kind/entry/language` e arquivos precedidos por `@@@ caminho`; `handleChat` extrai até 5 blocos, salva via `store.addArtifact`, remove o bloco do texto e vincula `artifactId` e `card` à mensagem.
+40. Foco preso no login e no drawer, com retorno ao botão que abriu o drawer ao fechar ou sair com Escape. Metas mostram feedback ao criar, atualizar e excluir. Botão para promover a memória temporária à principal grava os dois textos e chama `POST /api/memory/promote`. Excluir conversa paralela apaga só as sessões Pi dela (`*_opin-bot-<convId>.jsonl`, até 3 níveis). A pesquisa lê sites cadastrados manualmente como fonte e item quando o termo casa. Provedores ganharam editor de campos extras do modelo em JSON (objeto, chaves reservadas barradas e validade conferida), mantendo a nota dos extras dentro de `cost`.
 
 ## Arquitetura
 
@@ -102,7 +105,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 12. `lib/providers.mjs`: CRUD de provedores e modelos em `models.json` do Pi, com chave mascarada.
 13. `public/`: interface sem build, com `index.html`, `app.js`, `styles.css`, `logo.svg` e `favicon.svg`.
 14. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-15. `test/`: 123 testes rápidos e 4 testes reais do Pi.
+15. `test/`: 128 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
@@ -116,27 +119,27 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 8. O rótulo Ativo/Ocioso do modo presença continua visível no mobile; a topbar compacta ícones, chip de modelo e status em telas até 719 px em vez de esconder o texto.
 9. O cadastro de modelos do provedor deixou de ser textarea `id | nome | capacidades | contexto` e virou editor estruturado em linhas; campos extras do `models.json` (inclusive extras dentro de `cost`) são preservados e mostrados em nota, sem editor dedicado para eles.
 10. `[hidden] { display: none !important; }` no CSS global corrigiu elementos com display próprio que ignoravam o atributo `hidden`, como o checkbox de remover chave e o painel de notificações.
+11. Artefatos de vários arquivos guardam `files[]` no estado e `content` legado é aceito nos endpoints antigos. Site abre em `iframe` sandboxed via `srcdoc` sem rede; o `GET` direto do site recebe CSP com sandbox. `PATCH` de artefato `kind=site` exige entry HTML. O formulário da UI só troca o caminho padrão quando a linha ainda está no padrão do tipo anterior.
+12. Excluir conversa paralela apaga os arquivos de sessão do Pi daquela conversa (`*_opin-bot-<convId>.jsonl`) até 3 níveis abaixo de `~/.pi/agent/sessions`; a principal não pode ser excluída pela rota.
+13. A pesquisa agora inclui os sites cadastrados manualmente em `sites` na coleta de fontes e itens, além das notícias.
+14. Extras de modelo em provedores: campos extras de topo são editados em textarea JSON por modelo; extras dentro de `cost` não têm editor e continuam preservados, exibidos em nota. Chaves reservadas e `__proto__`/`prototype`/`constructor` são recusadas com mensagem própria.
 
 ## Estado de verificação
 
-1. Suíte rápida: 123 testes, 123 passando, 0 falhando (sem o teste real do Pi).
-2. Suíte completa `node --test`: 127 testes, 127 passando, 0 falhando, cerca de 130 s (rodada de 27/12/2026).
+1. Suíte rápida: 128 testes, 128 passando, 0 falhando (sem o teste real do Pi).
+2. Suíte completa `node --test`: 132 testes, 132 passando, 0 falhando, cerca de 133 s (rodada de 27/12/2026).
 3. Teste real do Pi: 4 testes, passando na última rodada completa.
-4. Sintaxe de `public/app.js`, `lib/providers.mjs` e `test/features.test.mjs` conferida com `node --check`.
-5. Interface validada com navegador real em 27/12/2026, servidor temporário na porta 4781 com `models.json` falso: editor de provedores em desktop e 400x820 (criar, editar, salvar com `compat` e `cost.extraCost` preservados, adicionar e remover modelo, validação de linha sem ID, excluir provedor), aba Modelos com capacidades, Notícias e Proatividade com horários múltiplos, painel de notificações com badge, chip de anexo no composer, rótulo Ativo/Ocioso e topbar mobile.
+4. Sintaxe de `server.mjs` e `public/app.js` conferida com `node --check`.
+5. Interface validada com navegador real em 27/12/2026, servidor temporário na porta 4799 com `models.json` falso e dados falsos: view Artefatos em desktop e 400x820 (mini site com iframe sandboxed e script executando, abas de arquivo, markdown, código, criação com validação, edição via PATCH, exclusão com confirmação, download e cópia), feedbacks de metas (criar, +10 e excluir), promoção de memória temporária, extras JSON de modelo (inválido blocked e válido gravado preservando `cost.extraCost`), foco preso no login e no drawer e retorno de foco ao botão ao fechar com Escape.
 6. O servidor da cópia do Desktop foi sincronizado e reiniciado e responde em `http://127.0.0.1:4780`.
 
 ## O que falta
 
 1. O relay de navegador não vem no repositório e não está conectado. Sem ele, as ações de navegador falham de forma explícita.
-2. O drawer e o login têm papel de diálogo e foco inicial, mas não têm foco preso completo.
-3. Metas antigas ainda falham em silêncio ao atualizar ou excluir. Comportamento anterior.
-4. A revisão automática grava `main` e `temp`, sem promover o temporário ao principal; a curadoria é manual.
-5. Excluir uma conversa paralela apaga o histórico no bot, mas não remove a sessão do Pi em `~\.pi\agent\sessions`.
-6. Os sites cadastrados à mão entram como sugestão de aprovação na pesquisa; a busca ainda não usa a lista inteira como fonte.
-7. Gmail, redes sociais, Telegram e compras não estão conectados.
-8. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
-9. Provedores são editados em `models.json`; o editor cobre ID, nome, Texto, Visão, Raciocínio, contexto, saída máxima e os quatro custos, e preserva campos extras do Pi, mas não há editor dedicado para campos extras.
+2. Gmail, redes sociais, Telegram e compras não estão conectados.
+3. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
+4. Extras dentro de `cost` em provedores são preservados e exibidos em nota, mas não têm editor dedicado; só os extras de topo do modelo são editáveis em JSON.
+5. Excluir uma conversa paralela apaga as sessões Pi daquela conversa até 3 níveis abaixo de `~/.pi/agent/sessions`; sessões fora dessa profundidade não são alcançadas.
 
 ## Armadilhas
 

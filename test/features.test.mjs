@@ -608,6 +608,299 @@ test("artefatos: criar, ler como markdown, listar no snapshot e excluir", async 
   }
 });
 
+test("artefatos: mini site com arquivos, validação de caminhos, prévia, PATCH e download", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const ge = (p, method = "GET", body = undefined) => post(p, body, method);
+
+    assert.equal((await ge("/api/artifacts", "POST", {
+      title: "Site ruim",
+      kind: "site",
+      files: [{ path: "../fora.html", content: "<h1>x</h1>" }]
+    })).status, 400);
+    assert.equal((await ge("/api/artifacts", "POST", {
+      title: "Site duplicado",
+      kind: "site",
+      files: [{ path: "index.html", content: "a" }, { path: "index.html", content: "b" }]
+    })).status, 400);
+    assert.equal((await ge("/api/artifacts", "POST", {
+      title: "Site absoluto",
+      kind: "site",
+      files: [{ path: "/index.html", content: "a" }]
+    })).status, 400);
+    assert.equal((await ge("/api/artifacts", "POST", {
+      title: "Site sem html",
+      kind: "site",
+      files: [{ path: "style.css", content: "body{}" }]
+    })).status, 400);
+    assert.equal((await ge("/api/artifacts", "POST", {
+      title: "Grande demais",
+      kind: "codigo",
+      files: [{ path: "a.txt", content: "x".repeat(200001) }]
+    })).status, 400);
+    const many = Array.from({ length: 41 }, (_, i) => ({ path: `f${i}.txt`, content: "x" }));
+    assert.equal((await ge("/api/artifacts", "POST", { title: "Muitos", kind: "codigo", files: many })).status, 400);
+
+    const createdRes = await ge("/api/artifacts", "POST", {
+      title: "Site teste",
+      kind: "site",
+      entry: "index.html",
+      language: "html",
+      files: [
+        { path: "index.html", content: '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1>Oi</h1><script src="app.js"></script></body></html>' },
+        { path: "style.css", content: "body { color: red; }" },
+        { path: "app.js", content: "console.log('ok');" }
+      ]
+    });
+    assert.equal(createdRes.status, 201);
+    const created = await createdRes.json();
+    assert.ok(created.id);
+    assert.equal(created.entry, "index.html");
+    assert.equal(created.files.length, 3);
+    const snap = app.snapshot().artifacts.find((a) => a.id === created.id);
+    assert.equal(snap.kind, "site");
+    assert.equal(snap.fileCount, 3);
+    assert.deepEqual(snap.files, ["index.html", "style.css", "app.js"]);
+    assert.equal(snap.language, "html");
+
+    const site = await fetch(`${addr.url}/api/artifacts/${created.id}`);
+    assert.equal(site.status, 200);
+    assert.match(site.headers.get("content-type"), /text\/html/);
+    assert.match(site.headers.get("content-security-policy") || "", /sandbox/);
+    assert.match(await site.text(), /<h1>Oi<\/h1>/);
+
+    const detail = await (await fetch(`${addr.url}/api/artifacts/${created.id}?format=json`)).json();
+    assert.equal(detail.files.length, 3);
+    assert.equal(detail.files[0].path, "index.html");
+
+    const css = await fetch(`${addr.url}/api/artifacts/${created.id}/file?path=style.css`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get("content-type"), /text\/css/);
+    assert.equal(await css.text(), "body { color: red; }");
+
+    const dl = await fetch(`${addr.url}/api/artifacts/${created.id}/file?path=index.html&download=1`);
+    assert.equal(dl.status, 200);
+    assert.match(dl.headers.get("content-type"), /text\/plain/);
+    assert.match(dl.headers.get("content-disposition") || "", /attachment; filename="index.html"/);
+    assert.equal((await fetch(`${addr.url}/api/artifacts/${created.id}/file?path=../fora.txt`)).status, 400);
+    assert.equal((await fetch(`${addr.url}/api/artifacts/${created.id}/file?path=nao-existe.css`)).status, 404);
+
+    const patched = await ge(`/api/artifacts/${created.id}`, "PATCH", {
+      title: "Site editado",
+      entry: "index.html",
+      files: [
+        { path: "index.html", content: "<h1>Novo</h1>" },
+        { path: "extra.css", content: "p { margin: 0; }" }
+      ]
+    });
+    assert.equal(patched.status, 200);
+    const patchedBody = await patched.json();
+    assert.equal(patchedBody.title, "Site editado");
+    assert.equal(patchedBody.files.length, 2);
+    assert.equal(patchedBody.entry, "index.html");
+    assert.equal(patchedBody.files[0].content, "<h1>Novo</h1>");
+
+    assert.equal((await ge(`/api/artifacts/${created.id}`, "PATCH", { entry: "sumiu.css" })).status, 400);
+    assert.equal((await ge(`/api/artifacts/${created.id}`, "PATCH", { kind: "site", files: [{ path: "só.css", content: "a" }] })).status, 400);
+
+    const code = await (await ge("/api/artifacts", "POST", {
+      title: "Script",
+      kind: "codigo",
+      files: [{ path: "main.py", content: "print('oi')" }]
+    })).json();
+    const codeRes = await fetch(`${addr.url}/api/artifacts/${code.id}`);
+    assert.match(codeRes.headers.get("content-type"), /text\/plain/);
+    assert.equal(await codeRes.text(), "print('oi')");
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("chat: blocos de artefato são extraídos, salvos e vinculados à mensagem", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const reply = [
+    "Montei o mini site.",
+    "",
+    "```artifact",
+    "title: Landing de teste",
+    "kind: site",
+    "entry: index.html",
+    "language: html",
+    "@@@ index.html",
+    "<!doctype html><h1>Oi</h1>",
+    "@@@ style.css",
+    "body { color: red; }",
+    "```",
+    "",
+    "```artifact",
+    "title: Nota extra",
+    "kind: nota",
+    "@@@ nota.md",
+    "# Nota extra",
+    "```",
+    "",
+    "Pronto."
+  ].join("\n");
+  const pi = fakePiFactory({ reply });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const chatRes = await post("/api/chat", { message: "monte um mini site de teste", conversationId: "main" });
+    assert.equal(chatRes.status, 200);
+    const assistant = await waitFor(() => {
+      const main = app.snapshot().conversations.find((c) => c.id === "main");
+      const msg = main && main.messages.find((m) => m.role === "assistant");
+      return msg || null;
+    });
+    await app.waitForIdle();
+    assert.ok(assistant, "resposta deveria existir");
+    assert.equal(assistant.text, "Montei o mini site.\n\nPronto.");
+    assert.ok(assistant.artifactId);
+    assert.equal(assistant.card.title, "2 artefatos criados");
+    const arts = app.snapshot().artifacts;
+    assert.equal(arts.length, 2);
+    const site = arts.find((a) => a.id === assistant.artifactId);
+    assert.equal(site.title, "Landing de teste");
+    assert.equal(site.kind, "site");
+    assert.equal(site.entry, "index.html");
+    assert.deepEqual(site.files, ["index.html", "style.css"]);
+    const nota = arts.find((a) => a.title === "Nota extra");
+    assert.equal(nota.kind, "nota");
+    assert.equal(nota.entry, "nota.md");
+
+    const detail = await (await fetch(`${addr.url}/api/artifacts/${site.id}?format=json`)).json();
+    assert.equal(detail.language, "html");
+    assert.equal(detail.files.length, 2);
+    assert.match(detail.files[0].content, /<h1>Oi<\/h1>/);
+    const preview = await fetch(`${addr.url}/api/artifacts/${site.id}`);
+    assert.match(preview.headers.get("content-security-policy") || "", /sandbox/);
+    assert.match(await preview.text(), /<h1>Oi<\/h1>/);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("conversa paralela excluída apaga só as sessões Pi dela", async () => {
+  const setup = tempSetup();
+  const piSessionsDir = path.join(setup.dir, "pi-sessions");
+  const app = createApp({ ...setup, rootDir, piSessionsDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const conv = await (await post("/api/conversations", {})).json();
+    assert.ok(conv.id);
+    const slugA = path.join(piSessionsDir, "slug-a");
+    const slugB = path.join(piSessionsDir, "slug-b", "nested");
+    fs.mkdirSync(slugA, { recursive: true });
+    fs.mkdirSync(slugB, { recursive: true });
+    const ownA = path.join(slugA, `2026-01-01_opin-bot-${conv.id}.jsonl`);
+    const ownB = path.join(slugB, `2026-01-02_opin-bot-${conv.id}.jsonl`);
+    const mainFile = path.join(slugA, "2026-01-01_opin-bot-main.jsonl");
+    const otherFile = path.join(slugA, "2026-01-01_opin-bot-outra.jsonl");
+    for (const file of [ownA, ownB, mainFile, otherFile]) fs.writeFileSync(file, "{}\n");
+
+    assert.equal((await post("/api/conversations/main", {}, "DELETE")).status, 400);
+    assert.equal(fs.existsSync(mainFile), true);
+
+    const del = await post(`/api/conversations/${conv.id}`, {}, "DELETE");
+    assert.equal(del.status, 200);
+    assert.equal(fs.existsSync(ownA), false);
+    assert.equal(fs.existsSync(ownB), false);
+    assert.equal(fs.existsSync(mainFile), true);
+    assert.equal(fs.existsSync(otherFile), true);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("memória temporária é promovida para a principal e esvaziada", async () => {
+  const setup = tempSetup();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const saved = await post("/api/memory", {
+      main: "<!-- pi-memory: general -->\nPrincipal firme\n",
+      temp: "<!-- pi-memory-session: opin-bot-main -->\nRascunho da sessão\n"
+    });
+    assert.equal(saved.status, 200);
+
+    const promoted = await post("/api/memory/promote", {});
+    assert.equal(promoted.status, 200);
+    const body = await promoted.json();
+    assert.equal(body.ok, true);
+    assert.match(body.memory.main, /Principal firme/);
+    assert.match(body.memory.main, /Rascunho da sessão/);
+    assert.equal(/Rascunho da sessão/.test(body.memory.temp), false);
+    const snap = app.snapshot();
+    assert.match(snap.memory.main, /Principal firme[\s\S]*Rascunho da sessão/);
+    assert.equal(/Rascunho da sessão/.test(snap.memory.temp), false);
+
+    const empty = await post("/api/memory/promote", {});
+    assert.equal(empty.status, 400);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("pesquisa inclui sites cadastrados como fonte e item quando o termo casa", async () => {
+  const setup = tempSetup();
+  const fetchCalls = [];
+  const researchFetch = async (url, opts) => {
+    fetchCalls.push(String(url));
+    const target = String(url);
+    if (target.includes("example.org/robotica")) {
+      return new Response(
+        "<html><head><title>Robótica Aberta</title><meta name=\"description\" content=\"Guia de robótica no Brasil\"></head><body><p>Conteúdo sobre robótica.</p></body></html>",
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    return new Response(
+      "<html><head><title>Página externa</title></head><body><p>Texto neutro sem o termo.</p></body></html>",
+      { status: 200, headers: { "content-type": "text/html" } }
+    );
+  };
+  const collector = fakeCollector([
+    { id: "n1", title: "Notícia de teste", source: "Fonte", url: "https://example.com/n1", publishedAt: new Date().toISOString(), summary: "Resumo" }
+  ]);
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector, researchFetch, autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const siteRes = await post("/api/sites", { name: "Portal Robótica", url: "https://example.org/robotica", purpose: "Referência" });
+    assert.equal(siteRes.status, 201);
+
+    const res = await post("/api/research", { query: "robótica" });
+    assert.equal(res.status, 202);
+    const body = await res.json();
+    const done = await waitFor(() => {
+      const s = app.snapshot();
+      const j = s.research.find((x) => x.id === body.research.id);
+      return j && j.status === "concluida" ? { s, j } : null;
+    });
+    assert.ok(done, "pesquisa deveria concluir");
+    assert.ok(fetchCalls.includes("https://example.org/robotica"));
+    assert.ok(done.j.sources.some((src) => src.url === "https://example.org/robotica"));
+    const siteItem = done.j.items.find((it) => it.url === "https://example.org/robotica");
+    assert.ok(siteItem);
+    assert.equal(siteItem.title, "Robótica Aberta");
+    assert.equal(siteItem.source, "Portal Robótica");
+    assert.ok(done.j.pages.some((p) => p.url === "https://example.org/robotica" && p.ok));
+    assert.match(done.j.summary, /Portal Robótica/);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
 test("teto diario de custo e opcional e vem desligado por padrao", () => {
   assert.equal(DEFAULT_CONFIG.model.dailyCapUsd, 0);
   assert.equal(clampConfig({}).model.dailyCapUsd, 0);

@@ -11,7 +11,7 @@ import {
   loadConfig,
   saveConfig
 } from "./lib/config.mjs";
-import { Store, actionTarget, normalizeSiteUrl } from "./lib/store.mjs";
+import { Store, actionTarget, cleanArtifactPath, normalizeArtifactFiles, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
@@ -42,6 +42,168 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8"
 };
 
+const ARTIFACT_KINDS = ["nota", "relatorio", "codigo", "site"];
+const ARTIFACT_MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+const ARTIFACT_HTML_CSP =
+  "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads; " +
+  "default-src 'self' data: blob: https:; " +
+  "script-src 'unsafe-inline' 'unsafe-eval' blob:; " +
+  "style-src 'unsafe-inline' blob:; " +
+  "img-src 'self' data: blob: https:; " +
+  "font-src 'self' data: blob: https:; " +
+  "connect-src 'none'; form-action 'none'";
+
+function artifactMime(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  return ARTIFACT_MIME[ext] || "text/plain; charset=utf-8";
+}
+
+function artifactFilesOf(artifact) {
+  return Array.isArray(artifact && artifact.files) ? artifact.files : [];
+}
+
+function artifactEntryOf(artifact) {
+  const files = artifactFilesOf(artifact);
+  if (!files.length) return null;
+  return files.find((file) => file.path === artifact.entry) || files[0];
+}
+
+function artifactSummary(artifact) {
+  const files = artifactFilesOf(artifact);
+  return {
+    id: artifact.id,
+    title: artifact.title,
+    kind: artifact.kind,
+    entry: artifact.entry || "",
+    language: artifact.language || "",
+    files: files.map((file) => file.path),
+    fileCount: files.length,
+    conversationId: artifact.conversationId || "",
+    createdAt: artifact.createdAt,
+    updatedAt: artifact.updatedAt || artifact.createdAt
+  };
+}
+
+function pickArtifactEntry(kind, files, requested) {
+  const wanted = String(requested || "").trim();
+  if (wanted) {
+    const found = files.find((file) => file.path === wanted);
+    if (!found) return { error: `entry não encontrado nos arquivos: ${wanted.slice(0, 80)}` };
+    if (kind === "site" && !/\.html?$/i.test(found.path)) return { error: "o entry de um site precisa ser um arquivo HTML" };
+    return { entry: found.path };
+  }
+  if (kind === "site") {
+    const html = files.find((file) => file.path === "index.html") || files.find((file) => /\.html?$/i.test(file.path));
+    if (!html) return { error: "site precisa de pelo menos um arquivo HTML" };
+    return { entry: html.path };
+  }
+  return { entry: files.length ? files[0].path : "" };
+}
+
+// Extrai blocos ~~~artifact ou ```artifact da resposta do modelo. Cada bloco tem
+// cabeçalhos title/kind/entry/language e arquivos iniciados por "@@@ caminho".
+function parseArtifactBlock(lines) {
+  const meta = {};
+  const rawFiles = [];
+  let current = null;
+  for (const line of lines) {
+    const fileMatch = /^@@@\s*(.+?)\s*$/.exec(line);
+    if (fileMatch) {
+      if (current) rawFiles.push({ path: current.path, content: current.lines.join("\n") });
+      current = { path: fileMatch[1], lines: [] };
+      continue;
+    }
+    if (current) {
+      current.lines.push(line);
+      continue;
+    }
+    const kv = /^\s*(title|título|titulo|kind|tipo|entry|entrada|language|linguagem)\s*:\s*(.*)$/i.exec(line);
+    if (!kv) continue;
+    const key = kv[1].toLowerCase();
+    if (key === "title" || key === "titulo" || key === "título") meta.title = kv[2].trim();
+    else if (key === "kind" || key === "tipo") meta.kind = kv[2].trim().toLowerCase();
+    else if (key === "entry" || key === "entrada") meta.entry = kv[2].trim();
+    else meta.language = kv[2].trim();
+  }
+  if (current) rawFiles.push({ path: current.path, content: current.lines.join("\n") });
+  const files = rawFiles
+    .map((file) => ({ path: cleanArtifactPath(file.path), content: file.content.replace(/\s+$/, "") }))
+    .filter((file) => file.path);
+  const normalized = normalizeArtifactFiles(files);
+  if (normalized.error || !normalized.files.length) return null;
+  const kind = ARTIFACT_KINDS.includes(meta.kind)
+    ? meta.kind
+    : normalized.files.some((file) => /\.html?$/i.test(file.path))
+      ? "site"
+      : "codigo";
+  const filesForEntry = normalized.files.slice(0, 40);
+  const entry = pickArtifactEntry(kind, filesForEntry, meta.entry);
+  if (entry.error) return null;
+  return {
+    title: meta.title || "Artefato",
+    kind,
+    entry: entry.entry,
+    language: meta.language || "",
+    files: filesForEntry
+  };
+}
+
+export function extractArtifacts(input) {
+  const source = String(input || "");
+  if (!source) return { text: source, artifacts: [] };
+  const lines = source.split(/\r?\n/);
+  const kept = [];
+  const artifacts = [];
+  let i = 0;
+  while (i < lines.length) {
+    const open = /^\s*(`{3,}|~{3,})\s*artifact\s*$/i.exec(lines[i]);
+    if (!open) {
+      kept.push(lines[i]);
+      i++;
+      continue;
+    }
+    const fenceChar = open[1][0] === "`" ? "`" : "~";
+    const closeRe = new RegExp(`^\\s*${fenceChar}{${open[1].length},}\\s*$`);
+    let j = i + 1;
+    while (j < lines.length && !closeRe.test(lines[j])) j++;
+    if (j >= lines.length) {
+      kept.push(lines[i]);
+      i++;
+      continue;
+    }
+    const artifact = artifacts.length < 5 ? parseArtifactBlock(lines.slice(i + 1, j)) : null;
+    if (artifact) {
+      artifacts.push(artifact);
+    } else {
+      kept.push(...lines.slice(i, j + 1));
+    }
+    i = j + 1;
+  }
+  if (!artifacts.length) return { text: source, artifacts: [] };
+  const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { text, artifacts };
+}
+
 export function buildPersona(cfg = {}, options = {}) {
   const p = cfg.persona || {};
   const name = String(p.name || "OPIN BOT").trim() || "OPIN BOT";
@@ -58,6 +220,7 @@ export function buildPersona(cfg = {}, options = {}) {
       ? "Só diga que leu, alterou ou executou algo depois de realmente usar a ferramenta; se falhar, relate o erro."
       : "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
     "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
+    "Você pode entregar arquivos completos como artefatos do OPIN BOT. Para isso, escreva um bloco com cercas ~~~artifact ou ```artifact contendo as linhas de cabeçalho title:, kind: (nota, relatorio, codigo ou site), entry: e, para cada arquivo, uma linha '@@@ caminho' seguida do conteúdo até o próximo '@@@'. Em site use caminhos relativos (index.html, style.css, app.js) e referencie os arquivos pelo nome. O aplicativo extrai o bloco, salva e mostra o artefato na aba Artefatos; não repita o conteúdo dos arquivos fora do bloco. Nunca use @@@ dentro do conteúdo.",
     "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
   ];
   const extra = String(p.guidelines || "").trim();
@@ -205,6 +368,7 @@ export function createApp(options = {}) {
   const researchFetch = options.researchFetch || globalThis.fetch;
   const modelsProvider = options.modelsProvider || listPiModels;
   const providersPath = options.providersPath || modelsFilePath();
+  const piSessionsDir = options.piSessionsDir || path.join(os.homedir(), ".pi", "agent", "sessions");
   const autoStartScheduler = options.autoStartScheduler !== false;
 
   let cfg = loadConfig(configPath);
@@ -320,8 +484,13 @@ export function createApp(options = {}) {
         id: artifact.id,
         title: artifact.title,
         kind: artifact.kind,
+        entry: artifact.entry || "",
+        language: artifact.language || "",
+        files: artifactFilesOf(artifact).map((file) => file.path),
+        fileCount: artifactFilesOf(artifact).length,
         conversationId: artifact.conversationId,
-        createdAt: artifact.createdAt
+        createdAt: artifact.createdAt,
+        updatedAt: artifact.updatedAt || artifact.createdAt
       })),
       research: store.state.research,
       routines: store.state.routines,
@@ -478,6 +647,37 @@ export function createApp(options = {}) {
     }
   }
 
+  // Sessões Pi ficam em <piSessionsDir>/<cwd-slug>/<timestamp>_<sessionId>.jsonl.
+  // Ao excluir uma conversa paralela, apaga só os arquivos daquela sessão.
+  function removePiSessions(conversationId) {
+    if (!conversationId || conversationId === "main") return 0;
+    if (!/^[A-Za-z0-9_-]+$/.test(conversationId)) return 0;
+    const suffix = `_opin-bot-${conversationId}.jsonl`;
+    let removed = 0;
+    const scan = (dir, depth) => {
+      if (depth > 3) return;
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scan(full, depth + 1);
+        } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+          try {
+            fs.unlinkSync(full);
+            removed += 1;
+          } catch {}
+        }
+      }
+    };
+    scan(piSessionsDir, 0);
+    return removed;
+  }
+
   function enqueueChat(job) {
     const normalized = typeof job === "string" ? { conversationId: "main", message: job } : job;
     chatQueue = chatQueue
@@ -527,8 +727,15 @@ export function createApp(options = {}) {
             }
           });
           recordModelUsage({ role: "chat", ...target, result, ok: true, note: target.source });
-          const text = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
-          store.addMessage(conversationId, "assistant", text, { reasoning: String(result?.reasoning || reasoning).trim() });
+          const rawText = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
+          const extracted = extractArtifacts(rawText);
+          const saved = extracted.artifacts.map((block) => store.addArtifact({ ...block, conversationId }));
+          for (const artifact of saved) logActivity("artifact", `Artefato criado: ${artifact.title}`);
+          const text = saved.length ? extracted.text || `Artefato criado: ${saved[0].title}` : rawText;
+          const extra = { reasoning: String(result?.reasoning || reasoning).trim() };
+          if (saved.length) extra.artifactId = saved[0].id;
+          if (saved.length > 1) extra.card = { title: `${saved.length} artefatos criados`, lines: saved.map((item) => item.title) };
+          store.addMessage(conversationId, "assistant", text, extra);
           reply = text;
           lastError = null;
           break;
@@ -887,7 +1094,8 @@ export function createApp(options = {}) {
         query: job.query,
         collector,
         sandbox: cfg.sandbox,
-        fetchImpl: researchFetch
+        fetchImpl: researchFetch,
+        sites: store.state.sites.map((site) => ({ name: site.name, url: site.url }))
       });
       if (result.sources.length) store.recordSiteUses(result.sources, "Pesquisa");
       const artifact = store.addArtifact({
@@ -1858,9 +2066,19 @@ export function createApp(options = {}) {
       const ok = store.deleteConversation(m[1]);
       if (!ok) return sendJson(res, 404, { error: "conversa não encontrada" });
       if (piConversationId === m[1]) resetPi();
+      removePiSessions(m[1]);
       logActivity("conversation", "Conversa paralela excluída");
       broadcastState();
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === "POST" && pathname === "/api/memory/promote") {
+      const memory = store.promoteTempMemory();
+      if (!memory) return sendJson(res, 400, { error: "memória temporária vazia" });
+      logActivity("memory", "Memória temporária promovida para a principal");
+      store.addAudit("usuário", "promoveu memória temporária", "memory", "conteúdo anexado à memória principal");
+      broadcastState();
+      return sendJson(res, 200, { ok: true, memory });
     }
 
     if (method === "POST" && pathname === "/api/memory") {
@@ -2094,13 +2312,31 @@ export function createApp(options = {}) {
     }
 
     if (method === "POST" && pathname === "/api/artifacts") {
-      const body = await readBody(req);
+      const body = await readBody(req, 2 * 1024 * 1024);
+      const hasFiles = Array.isArray(body.files);
       const content = typeof body.content === "string" ? body.content : "";
-      if (!content.trim()) return sendJson(res, 400, { error: "conteúdo obrigatório" });
+      if (!hasFiles && !content.trim()) return sendJson(res, 400, { error: "conteúdo obrigatório" });
+      const requestedKind = typeof body.kind === "string" && ARTIFACT_KINDS.includes(body.kind) ? body.kind : "";
+      let files;
+      let entry = "";
+      let kind = requestedKind;
+      if (hasFiles) {
+        const normalized = normalizeArtifactFiles(body.files);
+        if (normalized.error) return sendJson(res, 400, { error: normalized.error });
+        if (!normalized.files.length) return sendJson(res, 400, { error: "os arquivos do artefato estão vazios" });
+        files = normalized.files;
+        kind = requestedKind || (files.some((file) => /\.html?$/i.test(file.path)) ? "site" : "codigo");
+        const picked = pickArtifactEntry(kind, files, body.entry);
+        if (picked.error) return sendJson(res, 400, { error: picked.error });
+        entry = picked.entry;
+      }
       const artifact = store.addArtifact({
         title: typeof body.title === "string" ? body.title : "",
-        kind: typeof body.kind === "string" ? body.kind : "nota",
+        kind: kind || "nota",
         content,
+        files,
+        entry,
+        language: typeof body.language === "string" ? body.language : "",
         conversationId: typeof body.conversationId === "string" ? body.conversationId : ""
       });
       logActivity("artifact", `Artefato salvo: ${artifact.title}`);
@@ -2108,19 +2344,103 @@ export function createApp(options = {}) {
       return sendJson(res, 201, artifact);
     }
 
+    const artifactFileMatch = /^\/api\/artifacts\/([^/]+)\/file$/.exec(pathname);
+    if (artifactFileMatch && method === "GET") {
+      const artifact = store.getArtifact(artifactFileMatch[1]);
+      if (!artifact) return sendJson(res, 404, { error: "artefato não encontrado" });
+      const wanted = url.searchParams.get("path") ? cleanArtifactPath(url.searchParams.get("path")) : "";
+      if (url.searchParams.get("path") && !wanted) return sendJson(res, 400, { error: "caminho inválido" });
+      const file = wanted ? artifactFilesOf(artifact).find((item) => item.path === wanted) : artifactEntryOf(artifact);
+      if (!file) return sendJson(res, 404, { error: "arquivo não encontrado no artefato" });
+      const headers = {
+        // HTML é servido como texto para visualização; a renderização sandboxed é feita pela interface ou pela rota do site.
+        "content-type": /\.html?$/i.test(file.path) ? "text/plain; charset=utf-8" : artifactMime(file.path),
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      };
+      if (url.searchParams.get("download") === "1") {
+        const base = path.basename(file.path).replace(/["\\\r\n]/g, "_");
+        headers["content-disposition"] = `attachment; filename="${base}"`;
+      }
+      res.writeHead(200, headers);
+      return res.end(file.content);
+    }
+
     m = /^\/api\/artifacts\/([^/]+)$/.exec(pathname);
     if (m && method === "GET") {
       const artifact = store.getArtifact(m[1]);
       if (!artifact) return sendJson(res, 404, { error: "artefato não encontrado" });
+      if (url.searchParams.get("format") === "json") return sendJson(res, 200, artifact);
+      if (artifact.kind === "site") {
+        const entryFile = artifactEntryOf(artifact);
+        if (!entryFile || !/\.html?$/i.test(entryFile.path)) {
+          return sendJson(res, 404, { error: "site sem arquivo HTML de entrada" });
+        }
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": ARTIFACT_HTML_CSP,
+          "x-content-type-options": "nosniff",
+          "cache-control": "no-store"
+        });
+        return res.end(entryFile.content);
+      }
+      if (artifact.kind === "codigo") {
+        const entryFile = artifactEntryOf(artifact);
+        res.writeHead(200, {
+          "content-type": "text/plain; charset=utf-8",
+          "x-content-type-options": "nosniff",
+          "cache-control": "no-store"
+        });
+        return res.end(entryFile ? entryFile.content : artifact.content);
+      }
       res.writeHead(200, {
         "content-type": "text/markdown; charset=utf-8",
         "content-disposition": `inline; filename="${artifact.id}.md"`,
+        "x-content-type-options": "nosniff",
         "cache-control": "no-store"
       });
       return res.end(artifact.content);
     }
+    if (m && method === "PATCH") {
+      const current = store.getArtifact(m[1]);
+      if (!current) return sendJson(res, 404, { error: "artefato não encontrado" });
+      const body = await readBody(req, 2 * 1024 * 1024);
+      const patch = {};
+      if (typeof body.title === "string") patch.title = body.title;
+      if (typeof body.kind === "string") {
+        if (!ARTIFACT_KINDS.includes(body.kind)) return sendJson(res, 400, { error: "tipo de artefato inválido" });
+        patch.kind = body.kind;
+      }
+      if (typeof body.language === "string") patch.language = body.language;
+      const nextKind = patch.kind || current.kind;
+      if (Array.isArray(body.files)) {
+        const normalized = normalizeArtifactFiles(body.files);
+        if (normalized.error) return sendJson(res, 400, { error: normalized.error });
+        if (!normalized.files.length) return sendJson(res, 400, { error: "os arquivos do artefato estão vazios" });
+        patch.files = normalized.files;
+        const wantedEntry = body.entry !== undefined ? body.entry : current.entry;
+        const picked = pickArtifactEntry(nextKind, normalized.files, wantedEntry);
+        if (picked.error) return sendJson(res, 400, { error: picked.error });
+        patch.entry = picked.entry;
+      } else if (typeof body.entry === "string") {
+        const picked = pickArtifactEntry(nextKind, artifactFilesOf(current), body.entry);
+        if (picked.error) return sendJson(res, 400, { error: picked.error });
+        patch.entry = picked.entry;
+      } else if (nextKind === "site" && current.kind !== "site") {
+        const picked = pickArtifactEntry("site", artifactFilesOf(current), "");
+        if (picked.error) return sendJson(res, 400, { error: picked.error });
+        patch.entry = picked.entry;
+      }
+      if (typeof body.content === "string") patch.content = body.content;
+      const updated = store.updateArtifact(m[1], patch);
+      if (!updated) return sendJson(res, 400, { error: "não foi possível atualizar o artefato" });
+      logActivity("artifact", `Artefato atualizado: ${updated.title}`);
+      broadcastState();
+      return sendJson(res, 200, updated);
+    }
     if (m && method === "DELETE") {
       if (!store.deleteArtifact(m[1])) return sendJson(res, 404, { error: "artefato não encontrado" });
+      logActivity("artifact", "Artefato excluído");
       broadcastState();
       return sendJson(res, 200, { ok: true });
     }
