@@ -4601,3 +4601,75 @@ if (document.readyState === "loading") {
 } else {
   setup();
 }
+
+var takeoverState = { on: false, reason: "" };
+
+function renderTakeover() {
+  var btn = byId("browser-takeover-btn");
+  var banner = byId("browser-takeover-banner");
+  if (!btn || !banner) return;
+  var on = takeoverState.on === true;
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.setAttribute(
+    "aria-label",
+    on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha"
+  );
+  btn.title = on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha";
+  banner.hidden = !on;
+  byId("browser-takeover-title").textContent = on ? "Navegador entregue ao humano" : "Navegador liberado para o bot";
+  byId("browser-takeover-detail").textContent = on
+    ? (takeoverState.reason ? takeoverState.reason + ". " : "") + "O bot não age no navegador até você liberar."
+    : "O bot voltou a agir no navegador.";
+}
+
+function refreshTakeover() {
+  return api("/api/browser/takeover")
+    .then(function (out) {
+      takeoverState = out || { on: false, reason: "" };
+      renderTakeover();
+    })
+    .catch(function () {
+      takeoverState = { on: false, reason: "" };
+      renderTakeover();
+    });
+}
+
+function applyTakeover(enable, reason) {
+  return postJSON("/api/browser/takeover", { enable: enable === true, reason: String(reason || "") })
+    .then(function (out) {
+      takeoverState = out || takeoverState;
+      renderTakeover();
+      return out;
+    })
+    .catch(function (err) {
+      setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao alterar o navegador", true);
+      throw err;
+    });
+}
+
+function bindTakeover() {
+  var btn = byId("browser-takeover-btn");
+  if (btn) {
+    btn.addEventListener("click", function () {
+      if (takeoverState.on === true) {
+        applyTakeover(false, "").then(refreshTakeover).catch(function () {});
+      } else {
+        applyTakeover(true, "Você entregou o navegador para o bot").then(refreshTakeover).catch(function () {});
+      }
+    });
+  }
+  var done = byId("takeover-done");
+  var skip = byId("takeover-skip");
+  if (done) done.addEventListener("click", function () { applyTakeover(false, "").then(refreshTakeover).catch(function () {}); });
+  if (skip) skip.addEventListener("click", function () { applyTakeover(false, "").then(refreshTakeover).catch(function () {}); });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", function () {
+    bindTakeover();
+    refreshTakeover();
+  });
+} else {
+  bindTakeover();
+  refreshTakeover();
+}

@@ -9,6 +9,13 @@
 //
 // O navegador só é aberto na primeira ação que precisa dele (/open, /read, /click,
 // /type, /submit). O perfil fica em data/browser-profile/<profile>.
+//
+// Takeover humano: POST /takeover { enable: true, reason } relança o navegador
+// visível (mesmo perfil, reabrindo as abas existentes quando há) e bloqueia
+// /open /click /type /submit com 423 enquanto ativo, para que o bot não aja
+// por cima do login ou do captcha que o humano está fazendo. /read e /tabs
+// continuam disponíveis. GET /takeover lê o estado. O takeover encerra com
+// POST /takeover { enable: false } ou após 10 minutos de inatividade.
 
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
@@ -26,6 +33,8 @@ const MAX_TEXT = 20000;
 const MAX_READ_CHARS = 500000;
 const CDP_TIMEOUT_MS = 15000;
 const READY_TIMEOUT_MS = 25000;
+const TAKEOVER_IDLE_MS = 10 * 60 * 1000;
+const TAKEOVER_MIN_INTERVAL_MS = 2000;
 
 function parseArgs(argv) {
   const out = {
@@ -93,6 +102,26 @@ function browserCandidates() {
 let browserChild = null;
 let browserPort = 0;
 let browserLaunch = null;
+let launchVisible = false;
+const takeover = { on: false, reason: "", since: 0 };
+
+function takeoverDisable() {
+  takeover.on = false;
+  takeover.reason = "";
+  takeover.since = 0;
+}
+
+async function takeoverCaptureTabs() {
+  if (!browserChild || browserChild.exitCode !== null || !browserPort) return [];
+  try {
+    const targets = await listTargets();
+    return targets
+      .filter((entry) => entry.type === "page" && typeof entry.url === "string" && entry.url && entry.url !== "about:blank")
+      .map((entry) => entry.url);
+  } catch {
+    return [];
+  }
+}
 
 function stopBrowser() {
   const child = browserChild;
@@ -122,8 +151,9 @@ async function fetchJson(url, timeoutMs = CDP_TIMEOUT_MS) {
   }
 }
 
-async function launchBrowser() {
+async function launchBrowser(visible = launchVisible) {
   stopBrowser();
+  launchVisible = Boolean(visible);
   const exe = browserCandidates().find((candidate) => existsSync(candidate));
   if (!exe) {
     throw relayError("Nenhum navegador Edge ou Chrome encontrado. Instale o Edge ou defina OPIN_BROWSER_EXE.", 503);
@@ -151,10 +181,10 @@ async function launchBrowser() {
     "--disable-component-update",
     "--window-size=1366,900",
   ];
-  if (!opts.visible) args.push("--headless=new");
+  if (!visible) args.push("--headless=new");
   args.push("about:blank");
 
-  const child = spawn(exe, args, { stdio: "ignore", windowsHide: !opts.visible });
+  const child = spawn(exe, args, { stdio: "ignore", windowsHide: !visible });
   browserChild = child;
   child.on("error", () => {
     if (browserChild === child) {
@@ -482,6 +512,40 @@ async function openUrl(url) {
   return targetId;
 }
 
+async function takeoverEnable(reason) {
+  if (takeover.on) return true;
+  const urls = await takeoverCaptureTabs();
+  launchVisible = true;
+  try {
+    await launchBrowser(true);
+  } catch (err) {
+    launchVisible = false;
+    throw err;
+  }
+  await Promise.all(
+    urls.slice(0, 20).map(async (url) => {
+      try {
+        await openUrl(url);
+      } catch {
+        // aba não recriada: o perfil preserva o login, a URL continua acessível.
+      }
+    }),
+  );
+  takeover.on = true;
+  takeover.reason = String(reason || "").trim().slice(0, 200);
+  takeover.since = Date.now();
+  return true;
+}
+
+function takeoverStatus() {
+  return {
+    on: takeover.on,
+    reason: takeover.reason,
+    visible: launchVisible,
+    since: takeover.since ? new Date(takeover.since).toISOString() : null,
+  };
+}
+
 // ---------- validação e HTTP ----------
 
 function requireString(value, name, max, allowEmpty = false) {
@@ -576,9 +640,17 @@ function readJsonBody(req) {
   });
 }
 
+const MUTATOR_ROUTES = new Set(["/open", "/click", "/type", "/submit"]);
+
 const server = http.createServer(async (req, res) => {
   try {
     const route = new URL(req.url || "/", "http://127.0.0.1").pathname;
+
+    if (takeover.on && MUTATOR_ROUTES.has(route)) {
+      req.resume();
+      sendJson(res, 423, { error: "Navegador sob controle humano. Encerrar o controle para retomar as ações do bot." });
+      return;
+    }
 
     if (route === "/health") {
       if (req.method !== "GET") return sendJson(res, 405, { error: "Método não permitido" });
@@ -599,6 +671,21 @@ const server = http.createServer(async (req, res) => {
         stopBrowser();
       }
       return sendJson(res, 200, { tabs });
+    }
+
+    if (route === "/takeover") {
+      if (req.method === "GET") return sendJson(res, 200, takeoverStatus());
+      if (req.method !== "POST") return sendJson(res, 405, { error: "Método não permitido" });
+      const body = await readJsonBody(req);
+      if (body.enable === true) {
+        await takeoverEnable(body.reason);
+        return sendJson(res, 200, takeoverStatus());
+      }
+      if (body.enable === false) {
+        takeoverDisable();
+        return sendJson(res, 200, takeoverStatus());
+      }
+      return sendJson(res, 400, { error: "enable precisa ser true ou false" });
     }
 
     if (route === "/open" || route === "/read" || route === "/click" || route === "/type" || route === "/submit") {
@@ -663,6 +750,14 @@ server.on("error", (err) => {
   }
   process.exit(1);
 });
+
+const takeoverTimer = setInterval(() => {
+  if (takeover.on && Date.now() - takeover.since > TAKEOVER_IDLE_MS) {
+    console.log("[browser-relay] takeover encerrado por tempo de inatividade");
+    takeoverDisable();
+  }
+}, 30000);
+takeoverTimer.unref();
 
 server.listen(opts.port, HOST, () => {
   console.log(`[browser-relay] ouvindo em http://${HOST}:${opts.port} (perfil ${profileName})`);

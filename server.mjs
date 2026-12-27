@@ -255,6 +255,7 @@ export const CHAT_ACTIONS_GUIDE = [
   "memoria {principal?, temporaria?, esquecer?}",
   "memoria_compartilhada {ativo: true|false}",
   "proatividade {ativo?, nivel?: baixo|normal|alto, intervalo?, teto?}, briefing {ativo?, horario?}",
+  "tomada {ativa: true|false, motivo?} entrega o navegador ao humano para fazer login ou resolver captcha (ativa true) ou libera o navegador de volta para o bot (ativa false)",
   "Várias ações vão no mesmo array e são aplicadas em ordem. Nunca use ~~~opin para nada além desse JSON."
 ].join(" ");
 
@@ -965,6 +966,17 @@ export function createApp(options = {}) {
           if (!Object.keys(patch).length) throw new Error("nada para alterar");
           markNext("briefing", patch);
           push(acao, "Briefing atualizado", true, Object.keys(patch).join(", "));
+        } else if (acao === "tomada") {
+          const on = raw.ativa !== false;
+          const reason = pickText(raw.motivo || raw.reason, 200);
+          const relay = getTakeoverRelay();
+          const out = on ? await relay.takeover(true, reason) : await relay.takeover(false, "");
+          push(
+            acao,
+            on ? "Navegador entregue ao humano" : "Navegador liberado para o bot",
+            out.on === on,
+            on ? "controle humano ativo" : "controle humano encerrado",
+          );
         } else {
           throw new Error(`ação desconhecida: ${acao}`);
         }
@@ -1226,6 +1238,12 @@ export function createApp(options = {}) {
     return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 15000 });
   }
 
+  function getTakeoverRelay() {
+    const b = cfg.browser || {};
+    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988";
+    return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 90000 });
+  }
+
   async function executeApprovalAction(kind, payload = {}) {
     if (kind === "site.add") {
       const site = store.addSite({ name: payload.name, url: payload.url, purpose: payload.purpose || "Aprovado pelo usuário" });
@@ -1256,6 +1274,12 @@ export function createApp(options = {}) {
       if (!data || !data.url) {
         const err = new Error("Endereço inválido para o navegador");
         err.status = 400;
+        throw err;
+      }
+      const takeover = await getTakeoverRelay().takeoverStatus();
+      if (takeover.on) {
+        const err = new Error("Navegador sob controle humano. Encerrar o controle antes de agir.");
+        err.status = 409;
         throw err;
       }
       const relay = getBrowserRelay();
@@ -2282,7 +2306,33 @@ export function createApp(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
 
-    if (method === "POST" && pathname === "/api/questions") {
+    if (method === "GET" && pathname === "/api/browser/takeover") {
+    try {
+      return sendJson(res, 200, await getTakeoverRelay().takeoverStatus());
+    } catch (err) {
+      return sendJson(res, 502, { error: String(err?.message || err) });
+    }
+  }
+
+  if (method === "POST" && pathname === "/api/browser/takeover") {
+    const body = await readBody(req);
+    const enable = body.enable === true;
+    try {
+      const out = await getTakeoverRelay().takeover(enable, body.reason);
+      store.addAudit(
+        "usuário",
+        enable ? "entregou o navegador ao humano" : "liberou o navegador para o bot",
+        String(body.reason || "").slice(0, 200),
+        enable ? "on" : "off",
+      );
+      broadcastState();
+      return sendJson(res, 200, out);
+    } catch (err) {
+      return sendJson(res, 502, { error: String(err?.message || err) });
+    }
+  }
+
+  if (method === "POST" && pathname === "/api/questions") {
       const body = await readBody(req);
       const question = store.addQuestion({
         text: body.text,

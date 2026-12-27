@@ -82,8 +82,21 @@
             <span class="presence-dot" aria-hidden="true"></span>
             <span id="presence-label">Ocioso</span>
           </button>
+          <button type="button" class="icon-btn" id="browser-takeover-btn" aria-label="Entregar o navegador ao humano para login ou captcha" title="Entregar o navegador ao humano">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+          </button>
         </div>
       </header>
+      <div class="takeover-banner" id="browser-takeover-banner" hidden role="status" aria-live="polite">
+        <div class="takeover-banner-text">
+          <strong id="browser-takeover-title">Navegador entregue ao humano</strong>
+          <span id="browser-takeover-detail">O bot não age no navegador até você liberar.</span>
+        </div>
+        <div class="takeover-banner-actions">
+          <button type="button" class="btn mini" id="takeover-done">Já fiz, liberar</button>
+          <button type="button" class="btn mini" id="takeover-skip">Pular, liberar</button>
+        </div>
+      </div>
       <div class="notif-panel" id="notif-panel" hidden role="region" aria-label="Notificações">
         <div class="notif-head">
           <strong>Notificações</strong>
