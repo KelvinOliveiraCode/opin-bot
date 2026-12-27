@@ -1,0 +1,687 @@
+// Relay de navegador local do OPIN BOT.
+//
+// Sobe um navegador Chromium (Edge ou Chrome) em modo headless e expõe em 127.0.0.1
+// o contrato HTTP que lib/browser.mjs consome. Sem dependências npm: fala CDP pelo
+// WebSocket global do Node 22+.
+//
+// Uso: node scripts/browser-relay.mjs [--port 19988] [--visible] [--profile main]
+// Env: OPIN_RELAY_PORT, OPIN_RELAY_VISIBLE=1, OPIN_RELAY_PROFILE, OPIN_BROWSER_EXE
+//
+// O navegador só é aberto na primeira ação que precisa dele (/open, /read, /click,
+// /type, /submit). O perfil fica em data/browser-profile/<profile>.
+
+import http from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const HOST = "127.0.0.1";
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_URL = 2000;
+const MAX_SELECTOR = 500;
+const MAX_TEXT = 20000;
+const MAX_READ_CHARS = 500000;
+const CDP_TIMEOUT_MS = 15000;
+const READY_TIMEOUT_MS = 25000;
+
+function parseArgs(argv) {
+  const out = {
+    port: Number(process.env.OPIN_RELAY_PORT) || 19988,
+    visible: process.env.OPIN_RELAY_VISIBLE === "1",
+    profile: process.env.OPIN_RELAY_PROFILE || "",
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--port") out.port = Number(argv[++i]);
+    else if (arg === "--visible") out.visible = true;
+    else if (arg === "--profile") out.profile = argv[++i] || "";
+    else if (arg === "--help" || arg === "-h") out.help = true;
+  }
+  if (!Number.isInteger(out.port) || out.port < 1 || out.port > 65535) out.port = 19988;
+  return out;
+}
+
+function configuredProfile() {
+  try {
+    const cfg = JSON.parse(readFileSync(path.join(ROOT, "config.json"), "utf8"));
+    const value = cfg && cfg.browser && cfg.browser.profile;
+    if (typeof value === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(value)) return value;
+  } catch {
+    // sem config legível: cai no perfil padrão.
+  }
+  return "main";
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (opts.help) {
+  console.log("Uso: node scripts/browser-relay.mjs [--port 19988] [--visible] [--profile main]");
+  process.exit(0);
+}
+const profileName = /^[a-zA-Z0-9_-]{1,40}$/.test(opts.profile) ? opts.profile : configuredProfile();
+
+function relayError(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function browserCandidates() {
+  const envExe = process.env.OPIN_BROWSER_EXE || "";
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
+  const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const local = process.env.LOCALAPPDATA || "";
+  return [
+    envExe,
+    path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+    path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+    local ? path.join(local, "Google", "Chrome", "Application", "chrome.exe") : "",
+  ].filter(Boolean);
+}
+
+// ---------- navegador e CDP ----------
+
+let browserChild = null;
+let browserPort = 0;
+let browserLaunch = null;
+
+function stopBrowser() {
+  const child = browserChild;
+  browserChild = null;
+  browserPort = 0;
+  if (!child || child.exitCode !== null) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } else {
+      child.kill("SIGKILL");
+    }
+  } catch {
+    // processo já saiu.
+  }
+}
+
+async function fetchJson(url, timeoutMs = CDP_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: "GET", signal: controller.signal, redirect: "manual" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function launchBrowser() {
+  stopBrowser();
+  const exe = browserCandidates().find((candidate) => existsSync(candidate));
+  if (!exe) {
+    throw relayError("Nenhum navegador Edge ou Chrome encontrado. Instale o Edge ou defina OPIN_BROWSER_EXE.", 503);
+  }
+
+  const profileDir = path.join(ROOT, "data", "browser-profile", profileName);
+  mkdirSync(profileDir, { recursive: true });
+  const activePortFile = path.join(profileDir, "DevToolsActivePort");
+  try {
+    rmSync(activePortFile, { force: true });
+  } catch {
+    // arquivo antigo ausente ou travado; o teste abaixo decide.
+  }
+
+  const args = [
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profileDir}`,
+    "--remote-allow-origins=*",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "--disable-extensions",
+    "--mute-audio",
+    "--disable-sync",
+    "--disable-component-update",
+    "--window-size=1366,900",
+  ];
+  if (!opts.visible) args.push("--headless=new");
+  args.push("about:blank");
+
+  const child = spawn(exe, args, { stdio: "ignore", windowsHide: !opts.visible });
+  browserChild = child;
+  child.on("error", () => {
+    if (browserChild === child) {
+      browserChild = null;
+      browserPort = 0;
+    }
+  });
+  child.on("exit", () => {
+    if (browserChild === child) {
+      browserChild = null;
+      browserPort = 0;
+    }
+  });
+
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  let port = 0;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      stopBrowser();
+      throw relayError("O navegador fechou antes de abrir a porta de depuração.", 502);
+    }
+    try {
+      const raw = await readFile(activePortFile, "utf8");
+      const first = raw.split(/\r?\n/)[0].trim();
+      const parsed = Number(first);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) {
+        port = parsed;
+        break;
+      }
+    } catch {
+      // arquivo ainda não existe.
+    }
+    await sleep(100);
+  }
+  if (!port) {
+    stopBrowser();
+    throw relayError("O navegador não abriu a porta de depuração a tempo.", 504);
+  }
+
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      stopBrowser();
+      throw relayError("O navegador fechou durante a inicialização.", 502);
+    }
+    try {
+      const version = await fetchJson(`http://${HOST}:${port}/json/version`, 1000);
+      if (version && typeof version.webSocketDebuggerUrl === "string" && version.webSocketDebuggerUrl) {
+        browserPort = port;
+        return port;
+      }
+    } catch {
+      // endpoint ainda subindo.
+    }
+    await sleep(100);
+  }
+  stopBrowser();
+  throw relayError("O navegador não respondeu ao CDP a tempo.", 504);
+}
+
+async function ensureBrowser() {
+  if (browserChild && browserChild.exitCode === null && browserPort > 0) return browserPort;
+  if (browserLaunch) return browserLaunch;
+  browserLaunch = launchBrowser().finally(() => {
+    browserLaunch = null;
+  });
+  return browserLaunch;
+}
+
+function openWebSocket(url, timeoutMs = CDP_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    if (typeof WebSocket !== "function") {
+      reject(new Error("WebSocket global indisponível; o relay pede Node 22 ou superior."));
+      return;
+    }
+    let ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        ws.close();
+      } catch {
+        // já fechado.
+      }
+      reject(new Error("Tempo esgotado ao conectar no navegador"));
+    }, timeoutMs);
+    ws.addEventListener(
+      "open",
+      () => {
+        clearTimeout(timer);
+        resolve(ws);
+      },
+      { once: true },
+    );
+    ws.addEventListener(
+      "error",
+      () => {
+        clearTimeout(timer);
+        reject(new Error("Falha ao conectar no navegador"));
+      },
+      { once: true },
+    );
+  });
+}
+
+function cdpClient(ws) {
+  let nextId = 0;
+  const pending = new Map();
+
+  const failPending = (message) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(message));
+    }
+    pending.clear();
+  };
+
+  ws.addEventListener("message", (event) => {
+    let msg;
+    try {
+      const raw = typeof event.data === "string" ? event.data : String(event.data);
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg.id !== "number") return;
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    pending.delete(msg.id);
+    clearTimeout(entry.timer);
+    if (msg.error) entry.reject(new Error(msg.error.message || "Erro CDP"));
+    else entry.resolve(msg.result || {});
+  });
+  ws.addEventListener("close", () => failPending("Conexão CDP fechada"), { once: true });
+  ws.addEventListener("error", () => failPending("Erro na conexão CDP"), { once: true });
+
+  function send(method, params = {}, timeoutMs = CDP_TIMEOUT_MS) {
+    return new Promise((resolve, reject) => {
+      if (ws.readyState !== 1) {
+        reject(new Error("Conexão CDP fechada"));
+        return;
+      }
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("Tempo esgotado no comando " + method));
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  }
+
+  function close() {
+    failPending("Conexão CDP encerrada");
+    try {
+      ws.close();
+    } catch {
+      // já fechado.
+    }
+  }
+
+  return { send, close };
+}
+
+async function listTargets() {
+  if (!browserChild || browserChild.exitCode !== null || !browserPort) return [];
+  const list = await fetchJson(`http://${HOST}:${browserPort}/json/list`, 5000);
+  if (!Array.isArray(list)) return [];
+  return list.filter((entry) => entry && entry.type === "page" && typeof entry.id === "string");
+}
+
+async function pageEvaluate(tabId, expression) {
+  if (!browserChild || browserChild.exitCode !== null || !browserPort) {
+    throw relayError("Aba não encontrada: " + tabId, 404);
+  }
+  let targets;
+  try {
+    targets = await listTargets();
+  } catch {
+    stopBrowser();
+    throw relayError("Navegador não respondeu", 502);
+  }
+  const target = targets.find((entry) => entry.id === tabId);
+  if (!target) throw relayError("Aba não encontrada: " + tabId, 404);
+  if (!target.webSocketDebuggerUrl) throw relayError("Aba sem WebSocket de depuração", 502);
+
+  const ws = await openWebSocket(target.webSocketDebuggerUrl);
+  const cdp = cdpClient(ws);
+  try {
+    const out = await cdp.send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (out.exceptionDetails) {
+      const details = out.exceptionDetails;
+      const description =
+        (details.exception && (details.exception.description || details.exception.value)) ||
+        details.text ||
+        "Erro ao executar na página";
+      throw relayError(String(description).slice(0, 300), 500);
+    }
+    return out.result ? out.result.value : undefined;
+  } finally {
+    cdp.close();
+  }
+}
+
+function readExpression() {
+  return `(() => {
+    const root = document.body || document.documentElement;
+    const text = root ? (root.innerText || root.textContent || "") : "";
+    return {
+      url: String(location.href || ""),
+      title: String(document.title || ""),
+      text: String(text).slice(0, ${MAX_READ_CHARS})
+    };
+  })()`;
+}
+
+function clickExpression(selector) {
+  return `(() => {
+    const selector = ${JSON.stringify(selector)};
+    const el = document.querySelector(selector);
+    if (!el) return { ok: false, error: "Elemento não encontrado: " + selector };
+    try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {}
+    if (typeof el.click === "function") el.click();
+    else el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    return { ok: true };
+  })()`;
+}
+
+function typeExpression(selector, text) {
+  return `(() => {
+    const selector = ${JSON.stringify(selector)};
+    const text = ${JSON.stringify(text)};
+    const el = document.querySelector(selector);
+    if (!el) return { ok: false, error: "Elemento não encontrado: " + selector };
+    try { el.focus(); } catch (e) {}
+    const tag = el.tagName;
+    const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "INPUT" ? HTMLInputElement.prototype : null;
+    const descriptor = proto ? Object.getOwnPropertyDescriptor(proto, "value") : null;
+    if (descriptor && typeof descriptor.set === "function") descriptor.set.call(el, text);
+    else if ("value" in el) el.value = text;
+    else if (el.isContentEditable) el.textContent = text;
+    else return { ok: false, error: "Elemento não aceita texto" };
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true };
+  })()`;
+}
+
+function submitExpression(selector) {
+  return `(() => {
+    const selector = ${JSON.stringify(selector)};
+    const el = document.querySelector(selector);
+    if (!el) return { ok: false, error: "Elemento não encontrado: " + selector };
+    const tag = el.tagName;
+    const isSubmitControl = tag === "BUTTON" || (tag === "INPUT" && /^(submit|image)$/i.test(el.type || ""));
+    if (isSubmitControl) {
+      el.click();
+      return { ok: true };
+    }
+    const form = tag === "FORM" ? el : (el.form || (typeof el.closest === "function" ? el.closest("form") : null));
+    if (form) {
+      if (typeof form.requestSubmit === "function") {
+        try { form.requestSubmit(); return { ok: true }; } catch (e) {}
+      }
+      try { form.submit(); return { ok: true }; } catch (e) {}
+      return { ok: false, error: "Não foi possível enviar o formulário" };
+    }
+    if (typeof el.click === "function") el.click();
+    return { ok: true };
+  })()`;
+}
+
+async function waitForReady(tabId) {
+  const started = Date.now();
+  const deadline = started + READY_TIMEOUT_MS;
+  let lastError = "";
+  while (Date.now() < deadline) {
+    try {
+      const state = await pageEvaluate(tabId, "({ ready: document.readyState, url: String(location.href || '') })");
+      const ready = state && state.ready;
+      const url = state && state.url;
+      if (url && url !== "about:blank") {
+        if (ready === "complete") return;
+        if (ready === "interactive" && Date.now() - started > 3000) return;
+      }
+    } catch (err) {
+      lastError = err && err.message ? err.message : "";
+    }
+    await sleep(150);
+  }
+  throw relayError("A página não terminou de carregar" + (lastError ? ": " + lastError : ""), 504);
+}
+
+async function openUrl(url) {
+  const port = await ensureBrowser();
+  const version = await fetchJson(`http://${HOST}:${port}/json/version`, 5000);
+  const browserWsUrl = version && version.webSocketDebuggerUrl;
+  if (typeof browserWsUrl !== "string" || browserWsUrl === "") {
+    throw relayError("Navegador sem WebSocket de controle", 502);
+  }
+  const ws = await openWebSocket(browserWsUrl);
+  const cdp = cdpClient(ws);
+  let targetId = "";
+  try {
+    const created = await cdp.send("Target.createTarget", { url, background: false });
+    targetId = created && typeof created.targetId === "string" ? created.targetId : "";
+  } finally {
+    cdp.close();
+  }
+  if (!targetId) throw relayError("Navegador não criou a aba", 502);
+  await waitForReady(targetId);
+  return targetId;
+}
+
+// ---------- validação e HTTP ----------
+
+function requireString(value, name, max, allowEmpty = false) {
+  if (typeof value !== "string") throw relayError(name + " deve ser texto", 400);
+  if (!allowEmpty && value.trim() === "") throw relayError(name + " obrigatório", 400);
+  if (value.length > max) throw relayError(name + " excede " + max + " caracteres", 400);
+  return value;
+}
+
+function requireTabId(value) {
+  return requireString(value, "tabId", 200).trim();
+}
+
+function requireSelector(value) {
+  return requireString(value, "selector", MAX_SELECTOR);
+}
+
+function validateHttpUrl(value) {
+  const raw = requireString(value, "url", MAX_URL);
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw relayError("url inválida", 400);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw relayError("url precisa ser http ou https", 400);
+  }
+  return parsed.href;
+}
+
+function sendJson(res, status, payload) {
+  if (res.writableEnded) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const type = String(req.headers["content-type"] || "").toLowerCase();
+    if (!type.includes("application/json")) {
+      reject(relayError("Content-Type deve ser application/json", 415));
+      req.resume();
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    req.on("data", (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      if (tooLarge) return fail(relayError("Corpo muito grande", 413));
+      if (size === 0) {
+        settled = true;
+        resolve({});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+      } catch {
+        return fail(relayError("JSON inválido", 400));
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return fail(relayError("JSON deve ser um objeto", 400));
+      }
+      settled = true;
+      resolve(parsed);
+    });
+    req.on("error", () => fail(relayError("Falha ao ler a requisição", 400)));
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const route = new URL(req.url || "/", "http://127.0.0.1").pathname;
+
+    if (route === "/health") {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "Método não permitido" });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (route === "/tabs") {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "Método não permitido" });
+      let tabs = [];
+      try {
+        const targets = await listTargets();
+        tabs = targets.map((entry) => ({
+          id: entry.id,
+          url: typeof entry.url === "string" ? entry.url : "",
+          title: typeof entry.title === "string" ? entry.title : "",
+        }));
+      } catch {
+        stopBrowser();
+      }
+      return sendJson(res, 200, { tabs });
+    }
+
+    if (route === "/open" || route === "/read" || route === "/click" || route === "/type" || route === "/submit") {
+      if (req.method !== "POST") return sendJson(res, 405, { error: "Método não permitido" });
+      const body = await readJsonBody(req);
+
+      if (route === "/open") {
+        const target = validateHttpUrl(body.url);
+        const tabId = await openUrl(target);
+        return sendJson(res, 200, { tabId });
+      }
+
+      const tabId = requireTabId(body.tabId);
+
+      if (route === "/read") {
+        const out = await pageEvaluate(tabId, readExpression());
+        const value = out && typeof out === "object" ? out : {};
+        return sendJson(res, 200, {
+          url: typeof value.url === "string" ? value.url : "",
+          title: typeof value.title === "string" ? value.title : "",
+          text: typeof value.text === "string" ? value.text : "",
+        });
+      }
+
+      if (route === "/click") {
+        const selector = requireSelector(body.selector);
+        const out = await pageEvaluate(tabId, clickExpression(selector));
+        if (!out || out.ok !== true) throw relayError((out && out.error) || "Elemento não encontrado", 404);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (route === "/type") {
+        const selector = requireSelector(body.selector);
+        const text = requireString(body.text, "text", MAX_TEXT, true);
+        const out = await pageEvaluate(tabId, typeExpression(selector, text));
+        if (!out || out.ok !== true) throw relayError((out && out.error) || "Falha ao digitar", 400);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const selector = requireSelector(body.selector);
+      const out = await pageEvaluate(tabId, submitExpression(selector));
+      if (!out || out.ok !== true) throw relayError((out && out.error) || "Falha ao enviar", 404);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    return sendJson(res, 404, { error: "Rota não encontrada" });
+  } catch (err) {
+    const status = Number.isInteger(err && err.status) ? err.status : 500;
+    const message = err && err.message ? err.message : "Erro interno";
+    sendJson(res, status, { error: String(message).slice(0, 400) });
+  }
+});
+
+server.requestTimeout = 45000;
+server.headersTimeout = 15000;
+server.keepAliveTimeout = 5000;
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    console.error(`[browser-relay] porta ${opts.port} já está em uso`);
+  } else {
+    console.error("[browser-relay] erro:", err && err.message ? err.message : err);
+  }
+  process.exit(1);
+});
+
+server.listen(opts.port, HOST, () => {
+  console.log(`[browser-relay] ouvindo em http://${HOST}:${opts.port} (perfil ${profileName})`);
+});
+
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  stopBrowser();
+  try {
+    server.close(() => process.exit(0));
+  } catch {
+    process.exit(0);
+  }
+  const timer = setTimeout(() => process.exit(0), 1000);
+  if (timer.unref) timer.unref();
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+process.on("SIGBREAK", shutdown);

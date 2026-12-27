@@ -26,23 +26,22 @@ O OPIN BOT junta os dois mundos e acrescenta o que falta:
 | Interface | Web própria, 9 temas, 10 cores, 6 aparências do bot, sem build | Padrão do fornecedor | Não tem |
 | O bot se muda pelo chat | Sim: tema, cor, nome, tom, aparência, notícias, fontes, pesquisa, tarefas, metas, memória, proatividade e mais, com confirmação visível | Não | Não |
 | Modelos e custo | Qualquer provider do Pi, fallback automático, preços por modelo e teto diário em dólares | Preso ao fornecedor | Depende do cliente |
-| Dependências | Zero npm, zero banco, zero build | N/A | Variáveis |
-| Instalação no Windows | Baixe o zip e dê dois cliques em `OPIN BOT.exe` | Conta e plano | Setup manual |
+| Dependências | Zero npm, zero banco, zero build; o zip do Windows já traz Node e Pi | N/A | Variáveis |
+| Instalação no Windows | Baixe o zip e dê dois cliques em `OPIN BOT.exe`; Node e Pi já vêm dentro | Conta e plano | Setup manual |
 | Extensão | Tudo em arquivos simples: pode editar, versionar e versionar a vontade | Fechado | Aberto |
 
 Em uma frase: o OPIN BOT é o único assistente que conversa com você, executa no seu computador, cuida de memória e rotina como um funcionário e ainda tem uma interface que ele mesmo personaliza quando você pede.
 
 ## Baixe e rode no Windows
 
-Requisitos: Windows 10 ou 11, Node.js 22 ou superior e o Pi Coding Agent instalado com pelo menos um provider autenticado.
+Requisitos: Windows 10 ou 11, Edge ou Chrome instalados e pelo menos um provider autenticado no Pi. O pacote pronto já traz Node 24 e Pi 1.11 embutidos em `runtime\node` e `runtime\pi`; o login do provider fica no Pi, fora desta pasta.
 
-1. Instale o Node (https://nodejs.org) e o Pi: `npm install -g @earendil-works/pi-coding-agent`.
-2. Baixe o pacote pronto na página de releases: https://github.com/KelvinOliveiraCode/opin-bot/releases/latest (arquivo `OPIN-BOT-windows.zip`) ou clone o repositório.
-3. Extraia o zip em qualquer pasta (por exemplo `C:\Users\SeuNome\OPIN BOT`).
-4. Dê dois cliques em `OPIN BOT.exe`. Ele confere se o servidor está no ar, sobe o Node escondido quando precisa, espera o servidor responder e abre `http://127.0.0.1:4780` no seu navegador padrão.
-5. Com a interface aberta, escolha provider e modelo do chat e do fundo em Configurações, Modelos. A autenticação do provider fica no Pi, fora desta pasta.
+1. Baixe o pacote pronto na página de releases: https://github.com/KelvinOliveiraCode/opin-bot/releases/latest (arquivo `OPIN-BOT-windows.zip`) ou clone o repositório (no clone, instale Node 22 ou superior e o Pi com `npm install -g @earendil-works/pi-coding-agent`).
+2. Extraia o zip em qualquer pasta (por exemplo `C:\Users\SeuNome\OPIN BOT`).
+3. Dê dois cliques em `OPIN BOT.exe`. Ele confere se o servidor está no ar, sobe o Node embutido escondido quando precisa, inicia o relay do navegador em `127.0.0.1:19988`, espera o servidor responder e abre `http://127.0.0.1:4780` no seu navegador padrão.
+4. Com a interface aberta, escolha provider e modelo do chat e do fundo em Configurações, Modelos. A autenticação do provider fica no Pi, fora desta pasta.
 
-O executável funciona na pasta extraída ou em qualquer pasta próxima que tenha `server.mjs`. Sem `config.json`, o servidor cria o arquivo com os padrões na primeira execução. O `scripts\setup.ps1` confere Node e Pi, gera `config.json` na primeira vez e não mexe no arquivo depois:
+O executável funciona na pasta extraída ou em qualquer pasta próxima que tenha `server.mjs`. Sem `config.json`, o servidor cria o arquivo com os padrões na primeira execução. O `scripts\setup.ps1` prefere o Node e o Pi embutidos em `runtime\`, quando existem, ou os instalados na máquina, gera `config.json` na primeira vez e não mexe no arquivo depois:
 
 ~~~powershell
 git clone https://github.com/KelvinOliveiraCode/opin-bot.git
@@ -60,7 +59,8 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-start.ps1    # remove
 powershell -ExecutionPolicy Bypass -File scripts\install-watchdog.ps1   # tarefa que confere o servidor a cada 5 minutos e sobe de novo se ele cair
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-watchdog.ps1 # remove a tarefa
 powershell -ExecutionPolicy Bypass -File scripts\build-launcher.ps1     # recompila OPIN BOT.exe
-powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1    # gera o zip da release em dist/
+powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1    # gera o zip da release em dist/ com Node e Pi embutidos
+node scripts\browser-relay.mjs --visible                                # relay do navegador com janela visível para depurar
 ~~~
 
 A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
@@ -93,6 +93,18 @@ Ações que o chat entende hoje:
 
 O formato completo, com regras e exemplos, vai embutido no system prompt do chat (veja `CHAT_ACTIONS_GUIDE` em `server.mjs`). A validação e a extração ficam em `lib/chatActions.mjs`. O modelo é instruído a executar na hora, sem pedir permissão e sem mandar você abrir as configurações.
 
+## Navegador controlado
+
+O OPIN BOT fala com um relay local que pilota Edge ou Chrome de verdade pelo CDP. O relay vem no repositório em `scripts\browser-relay.mjs`, sem dependências npm, e o `OPIN BOT.exe` o inicia escondido junto com o servidor. Para rodar na mão:
+
+~~~powershell
+node scripts\browser-relay.mjs            # headless em 127.0.0.1:19988, perfil main
+node scripts\browser-relay.mjs --visible  # mostra a janela do navegador para acompanhar
+node scripts\browser-relay.mjs --port 19990 --profile trabalho
+~~~
+
+O navegador só abre na primeira ação que precisa dele (`/open`). O perfil fica em `data\browser-profile\<profile>`, então o login feito uma vez numa aba continua disponível nas próximas. O contrato HTTP é o que `lib/browser.mjs` consome: `GET /health`, `GET /tabs`, `POST /open`, `POST /read`, `POST /click`, `POST /type` e `POST /submit`, em loopback. Abrir e enviar continuam passando por aprovação, e a URL passa pela mesma validação que bloqueia hosts privados. Sem Edge ou Chrome instalado, o relay responde erro explícito e o resto do OPIN BOT segue funcionando.
+
 ## O que tem dentro
 
 | Módulo | Responsabilidade |
@@ -111,7 +123,8 @@ O formato completo, com regras e exemplos, vai embutido no system prompt do chat
 | `lib/actions.mjs` | normalização, validação e política das ações que passam por aprovação |
 | `lib/goals.mjs` | prompt, parse e decisão do laço de metas, em funções puras |
 | `public/` | interface sem build, com `logo.svg` e `favicon.svg` |
-| `scripts/` | launcher, início automático, watchdog, setup, build do `OPIN BOT.exe` e empacotamento da release |
+| `scripts/` | launcher, relay do navegador, início automático, watchdog, setup, build do `OPIN BOT.exe` e empacotamento da release |
+| `runtime/` | só no pacote do Windows: Node portátil em `runtime\node` e Pi portátil em `runtime\pi`, fora do Git |
 | `test/` | testes de unidade, API, agendador, SSE, sites, memória, aprovações, feeds, pesquisa, rotinas, especialistas, custo, persona, acesso remoto, artefatos, ações do chat, navegador, metas, provedores, anexos, notificações, esforço e RPC real do Pi |
 
 ## Comportamento
@@ -129,7 +142,7 @@ O formato completo, com regras e exemplos, vai embutido no system prompt do chat
 11. Tarefas, metas e ideias: metas aceitam progresso, conclusão, arquivamento e exclusão; ideias podem ser aceitas ou dispensadas; tarefas têm concluir e excluir. Metas, ideias, tarefas e lembretes podem ficar ligados à conversa em que nasceram. Respostas do chat têm ações para virar meta, ideia, tarefa ou artefato.
 12. Modelos, provedores, fallback e custo: em Configurações, Modelos, dois pares de selects dependentes escolhem provider e modelo do chat e do fundo. A seção Provedores faz o cadastro, edição e exclusão de provedores gravados em `~/.pi/agent/models.json` (nome, URL base, tipo de API, chave e modelos em editor estruturado: ID, nome, Texto fixo, Visão, Raciocínio, contexto, saída máxima e custos de entrada, saída, cache de leitura e cache de escrita em US$ por milhão de tokens); a chave nunca volta para a interface, só os quatro últimos caracteres, campos extras do modelo são editáveis em JSON e os extras dentro de `cost` são preservados e exibidos em nota, e toda alteração limpa o cache de modelos e reinicia o Pi. O seletor de effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, padrão `medium`) vira `--thinking` no Pi e a interface mostra as capacidades do modelo escolhido (texto, visão e contexto). Em Custo, você define modelos de reserva, preços por milhão de tokens e o teto diário em dólares. Quando o teto estoura, a memória de fundo, as rotinas, as metas e a orquestração ficam para o dia seguinte. Rotas: `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/:name`, `GET /api/models`, `GET /api/usage` e `POST /api/config`.
 13. Permissões e sandbox: em Configurações, Permissões, você liga ou desliga a pesquisa de fundo e as ferramentas de agente no chat (ligadas por padrão), e ajusta o limite de bytes e o tempo limite por página. O navegador e a escrita fora da memória continuam passando por aprovação, e hosts privados e loopback são bloqueados na pesquisa. A rota é `GET /api/permissions`.
-14. Navegador: `lib/browser.mjs` fala HTTP com um relay local configurado em `browser.relayUrl` (padrão `http://127.0.0.1:19988`). O contrato cobre `GET /health`, `GET /tabs`, `POST /open`, `POST /read`, `POST /click`, `POST /type` e `POST /submit`. Toda abertura e todo envio passam por aprovação, e o cliente valida a URL com o mesmo bloqueio de hosts privados da pesquisa. O relay não vem neste repositório; sem ele as ações de navegador falham de forma explícita.
+14. Navegador: `lib/browser.mjs` fala HTTP com o relay local `scripts\browser-relay.mjs`, configurado em `browser.relayUrl` (padrão `http://127.0.0.1:19988`). O relay pilota Edge ou Chrome em modo headless pelo CDP, sem dependências npm, e só abre o navegador na primeira ação que precisa dele. O perfil fica em `data\browser-profile\<profile>`, então o login feito uma vez continua disponível nas próximas; `--visible`, `--port` e `--profile` (ou `OPIN_BROWSER_EXE`) ajustam a execução. O contrato cobre `GET /health`, `GET /tabs`, `POST /open`, `POST /read`, `POST /click`, `POST /type` e `POST /submit`. Toda abertura e todo envio passam por aprovação, e o cliente valida a URL com o mesmo bloqueio de hosts privados da pesquisa.
 15. Acesso remoto: em Configurações, Remoto, um interruptor exige token em todas as rotas de API. O servidor continua ouvindo só em `127.0.0.1`. O token vai no cabeçalho `X-OPIN-Token`, em `Authorization: Bearer` ou no parâmetro `token`. Ao ativar, o navegador guarda o token para continuar funcionando, e a rotação invalida o anterior. Para acessar de outro dispositivo, use um túnel ou reverse proxy para `127.0.0.1:4780`. Rotas: `POST /api/remote/rotate` e `POST /api/config`.
 16. Artefatos e cartões: notas, relatórios, códigos e mini sites de vários arquivos (até 40 arquivos, 200 KB por arquivo e 600 KB no total) podem ser criados na view Artefatos ou pelo próprio chat, com blocos cercados `artifact` que o servidor extrai e vincula à mensagem. A view mostra a lista, um visualizador com abas por arquivo, prévia do mini site em `iframe` isolado com scripts e sem rede, markdown renderizado, código com copiar e baixar, e formulário de criação e edição. Respostas com resumo, pesquisa, orquestração e brief trazem um card com linhas e um artefato em markdown, que pode ser aberto em nova aba. Rotas: `POST/GET /api/artifacts`, `GET/PATCH/DELETE /api/artifacts/:id` (`?format=json` devolve o artefato completo), `GET /api/artifacts/:id/file?path=&download=1` e `GET /api/artifacts/:id` no formato clássico (markdown, HTML em sandbox ou texto plano).
 17. Persona: em Configurações, Persona, você define nome, idioma, tom e orientações extras. O nome vira o título da página e o system prompt do chat. A rota é `POST /api/config`.
@@ -151,7 +164,7 @@ O formato completo, com regras e exemplos, vai embutido no system prompt do chat
 5. `news.prompt`, `news.interests`, `news.sourceMode` (`auto` ou `custom`), `news.times`, `news.enabled` e `news.limit` controlam a coleta diária; `news.at` é aceito como horário único e espelha o primeiro item de `news.times`.
 6. `briefing.enabled` e `briefing.times` controlam o brief; `briefing.at` é aceito como horário único; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` e `proactivity.dailyCap` controlam nível de interrupção, silêncio, modo ativo, intervalo do check-in e limite de briefs. `briefing.enabled` e `proactivity.active` vêm ligados por padrão e só ficam desligados com `false` explícito.
 7. `sandbox.researchEnabled`, `sandbox.tools`, `sandbox.maxFetchBytes` e `sandbox.timeoutMs` controlam a pesquisa de fundo e as ferramentas no chat.
-8. `browser.profile`, `browser.relayUrl` e `browser.approveSubmit` controlam o cliente do relay de navegador.
+8. `browser.profile` escolhe a pasta do perfil em `data\browser-profile`, `browser.relayUrl` aponta para o relay (padrão `http://127.0.0.1:19988`) e `browser.approveSubmit` controla o cliente do relay de navegador.
 9. `remote.enabled` e `remote.token` controlam o token de API.
 10. `memory.autoUpdate` liga ou desliga a revisão automática da memória; `memory.shared` (padrão `true`) escolhe se ela é compartilhada com o Pi em `~/.pi/agent` ou fica privada em `data/memory`.
 11. `ui.theme` aceita `claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel` ou `contraste`; `ui.accent` aceita `azul`, `roxo`, `violeta`, `rosa`, `laranja`, `verde`, `oliva`, `branco`, `vermelho` ou `ciano`; `ui.mascot` aceita `antena`, `foguete`, `olho`, `nucleo`, `coroa` ou `brasa`.
@@ -178,7 +191,8 @@ A suíte completa é `node --test`, com 142 testes quando o provider está dispo
 ├── server.mjs           daemon HTTP, rotas REST, SSE, filas, agendador, ações do chat, autenticação e orçamento
 ├── config.json          gerado na primeira execução, fora do Git
 ├── data/                estado, histórico de memória, anexos e fila de aprovações, fora do Git
-├── OPIN BOT.exe         launcher Windows: sobe o servidor escondido e abre o navegador
+├── runtime/             só no pacote: Node portátil e Pi portátil, fora do Git
+├── OPIN BOT.exe         launcher Windows: sobe servidor e relay escondidos e abre o navegador
 ├── lib/
 │   ├── actions.mjs      normalização, validação e política das ações
 │   ├── browser.mjs      cliente HTTP do relay de navegador
@@ -195,6 +209,7 @@ A suíte completa é `node --test`, com 142 testes quando o provider está dispo
 ├── public/              index.html, app.js, styles.css, logo.svg e favicon.svg, sem build
 ├── scripts/
 │   ├── launcher/        fonte C# do OPIN BOT.exe
+│   ├── browser-relay.mjs  relay local do navegador (Edge ou Chrome via CDP)
 │   ├── build-launcher.ps1
 │   ├── package-release.ps1
 │   ├── install-start.ps1, uninstall-start.ps1

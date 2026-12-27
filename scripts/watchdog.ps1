@@ -63,6 +63,8 @@ function Test-ServerUp([int]$port) {
 }
 
 function Resolve-Node {
+  $bundled = Join-Path $root "runtime\node\node.exe"
+  if (Test-Path -LiteralPath $bundled) { return $bundled }
   $cmd = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cmd) { return $cmd.Source }
   $candidates = @(

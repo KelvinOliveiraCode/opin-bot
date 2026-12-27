@@ -7,6 +7,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
 function Resolve-Node {
+  $bundled = Join-Path $root "runtime\node\node.exe"
+  if (Test-Path -LiteralPath $bundled) { return $bundled }
   $cmd = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cmd) { return $cmd.Source }
   $candidates = @(
@@ -22,6 +24,8 @@ function Resolve-Node {
 function Resolve-Pi {
   $override = $env:PI_BIN
   if ($override -and (Test-Path -LiteralPath $override)) { return $override }
+  $bundledPi = Join-Path $root "runtime\pi\dist\bundle\cli.js"
+  if (Test-Path -LiteralPath $bundledPi) { return $bundledPi }
   if ($env:APPDATA) {
     $bundle = Join-Path $env:APPDATA "npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js"
     if (Test-Path -LiteralPath $bundle) { return $bundle }

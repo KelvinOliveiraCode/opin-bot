@@ -21,16 +21,17 @@ namespace OpinBotLauncher
                 return 1;
             }
 
-            int port = ReadPort(Path.Combine(projectDir, "config.json"));
+            string configPath = Path.Combine(projectDir, "config.json");
+            int port = ReadPort(configPath);
             string url = "http://127.0.0.1:" + port + "/";
             string healthUrl = url + "api/state";
+            string nodePath = FindNode(projectDir);
 
             if (!IsServerUp(healthUrl))
             {
-                string nodePath = FindNode();
                 if (nodePath == null)
                 {
-                    Fail("Node.js não encontrado. Instale o Node.js 22 ou mais recente e abra o OPIN BOT de novo.");
+                    Fail("Node.js não encontrado. O pacote traz runtime\\node\\node.exe; se ele não existir, instale o Node.js 22 ou mais recente e abra o OPIN BOT de novo.");
                     return 1;
                 }
 
@@ -58,9 +59,18 @@ namespace OpinBotLauncher
                 }
                 if (!IsServerUp(healthUrl))
                 {
-                    Fail("O servidor do OPIN BOT não respondeu em http://127.0.0.1:" + port + ".\n\nVerifique se o Node.js está instalado e se a porta está livre.");
+                    Fail("O servidor do OPIN BOT não respondeu em http://127.0.0.1:" + port + ".\n\nVerifique se o Node.js está disponível e se a porta está livre.");
                     return 1;
                 }
+            }
+
+            // O relay do navegador é opcional: se não subir, o servidor e a interface abrem do mesmo jeito.
+            try
+            {
+                if (nodePath != null) EnsureRelay(projectDir, nodePath, configPath);
+            }
+            catch
+            {
             }
 
             try
@@ -112,8 +122,63 @@ namespace OpinBotLauncher
             return 4780;
         }
 
-        private static string FindNode()
+        private static string ReadRelayUrl(string configPath)
         {
+            const string fallback = "http://127.0.0.1:19988";
+            try
+            {
+                if (!File.Exists(configPath)) return fallback;
+                string text = File.ReadAllText(configPath);
+                Match match = Regex.Match(text, "\"relayUrl\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.IgnoreCase);
+                if (!match.Success) return fallback;
+                Uri uri;
+                if (!Uri.TryCreate(match.Groups[1].Value.Trim(), UriKind.Absolute, out uri)) return fallback;
+                if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return fallback;
+                if (uri.Host != "127.0.0.1" && !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)) return fallback;
+                return uri.GetLeftPart(UriPartial.Authority);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static void EnsureRelay(string projectDir, string nodePath, string configPath)
+        {
+            string script = Path.Combine(projectDir, "scripts", "browser-relay.mjs");
+            if (!File.Exists(script)) return;
+
+            string relayUrl = ReadRelayUrl(configPath);
+            if (IsServerUp(relayUrl + "/health")) return;
+
+            int relayPort = new Uri(relayUrl).Port;
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = nodePath;
+            psi.Arguments = "\"scripts\\browser-relay.mjs\" --port " + relayPort;
+            psi.WorkingDirectory = projectDir;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
+            Process.Start(psi);
+
+            for (int i = 0; i < 24; i++)
+            {
+                if (IsServerUp(relayUrl + "/health")) return;
+                Thread.Sleep(250);
+            }
+        }
+
+        private static string FindNode(string projectDir)
+        {
+            try
+            {
+                string bundled = Path.Combine(projectDir, "runtime", "node", "node.exe");
+                if (File.Exists(bundled)) return bundled;
+            }
+            catch
+            {
+            }
+
             string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
             string[] dirs = pathEnv.Split(';');
             foreach (string dir in dirs)
@@ -130,14 +195,22 @@ namespace OpinBotLauncher
                 }
             }
 
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string candidateFixed = Path.Combine(programFiles, "nodejs", "node.exe");
-            try
+            string[] folders = new string[]
             {
-                if (File.Exists(candidateFixed)) return candidateFixed;
-            }
-            catch
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+            };
+            foreach (string folder in folders)
             {
+                if (string.IsNullOrEmpty(folder)) continue;
+                try
+                {
+                    string candidateFixed = Path.Combine(folder, "nodejs", "node.exe");
+                    if (File.Exists(candidateFixed)) return candidateFixed;
+                }
+                catch
+                {
+                }
             }
             return null;
         }
