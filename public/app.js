@@ -20,13 +20,28 @@ var eventSource = null;
 var costFormDirty = false;
 var liveReasoning = {};
 var dockOpen = true;
+var chatAttachments = [];
+var uploadingCount = 0;
+var providersCache = null;
+var editingProvider = "";
+var newsTimesDraft = [];
+var briefTimesDraft = [];
+var newsTimesSig = "";
+var briefTimesSig = "";
+var notifPanelOpen = false;
 
 var lightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
 var MODES = [
   { id: "claro", label: "Claro" },
   { id: "escuro", label: "Escuro" },
-  { id: "sistema", label: "Sistema" }
+  { id: "sistema", label: "Sistema" },
+  { id: "meia-noite", label: "Meia-noite" },
+  { id: "oceano", label: "Oceano" },
+  { id: "floresta", label: "Floresta" },
+  { id: "areia", label: "Areia" },
+  { id: "papel", label: "Papel" },
+  { id: "contraste", label: "Contraste" }
 ];
 
 var ACCENTS = [
@@ -37,8 +52,21 @@ var ACCENTS = [
   { id: "laranja", label: "Laranja", color: "#c65f1f" },
   { id: "verde", label: "Verde", color: "#2e8f57" },
   { id: "oliva", label: "Oliva", color: "#7c7a2e" },
-  { id: "branco", label: "Branco", color: "#9a9aa2" }
+  { id: "branco", label: "Branco", color: "#9a9aa2" },
+  { id: "vermelho", label: "Vermelho", color: "#c93a35" },
+  { id: "ciano", label: "Ciano", color: "#1a8fa3" }
 ];
+
+var THEME_BG = {
+  claro: "#f4f3f0",
+  escuro: "#1b1b1d",
+  "meia-noite": "#0d1017",
+  oceano: "#0c1a24",
+  floresta: "#101a13",
+  areia: "#eee5d3",
+  papel: "#f3ead8",
+  contraste: "#000000"
+};
 
 function el(tag, cls, text) {
   var node = document.createElement(tag);
@@ -165,7 +193,7 @@ function applyTheme(mode, accent) {
     localStorage.setItem("opin.accent", a);
   } catch (e) {}
   var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", effective === "claro" ? "#f4f3f0" : "#1b1b1d");
+  if (meta) meta.setAttribute("content", THEME_BG[effective] || (effective === "claro" ? "#f4f3f0" : "#1b1b1d"));
 }
 
 function chooseTheme(mode, accent) {
@@ -270,6 +298,7 @@ function switchSettingsTab(name) {
   }
   if (name === "modelos") loadModels(false);
   if (name === "custo") renderCostForm();
+  if (name === "provedores") loadProviders();
 }
 
 // ---------- estado ----------
@@ -398,8 +427,12 @@ function renderStatus() {
 
   var pt = byId("presence-toggle");
   if (pt) {
-    pt.classList.toggle("presence-active", !!(state.presence && state.presence.active));
-    pt.title = (state.presence && state.presence.active) ? "Modo ativo (" + (state.presence.intervalMinutes || 30) + " min)" : "Ativar modo ativo";
+    var active = !!(state.presence && state.presence.active);
+    pt.classList.toggle("presence-active", active);
+    pt.setAttribute("aria-pressed", active ? "true" : "false");
+    pt.title = active ? "Modo ativo: o bot faz check-in a cada " + (state.presence.intervalMinutes || state.config.proactivity.intervalMinutes || 30) + " min. Clique para pausar" : "Modo ocioso: o bot não faz check-in por conta própria. Clique para ativar";
+    var label = byId("presence-label");
+    if (label) label.textContent = active ? "Ativo" : "Ocioso";
   }
 }
 
@@ -411,7 +444,10 @@ function scrollChatToBottom() {
 }
 
 function messageKey(m) {
-  return (m.role || "") + "\u0000" + (m.text || "");
+  var att = Array.isArray(m.attachments)
+    ? m.attachments.map(function (a) { return a && a.id; }).join(",")
+    : "";
+  return (m.role || "") + "\u0000" + (m.text || "") + "\u0000" + att;
 }
 
 function renderChat() {
@@ -444,7 +480,9 @@ function renderChat() {
     var fresh = sameConv && prev.keys[index] !== key;
     keys.push(key);
     if (m.role === "user") {
-      log.appendChild(el("div", "bubble user" + (fresh ? " enter" : ""), m.text));
+      var ub = el("div", "bubble user" + (fresh ? " enter" : ""), m.text);
+      if (Array.isArray(m.attachments) && m.attachments.length) ub.appendChild(attachmentList(m.attachments));
+      log.appendChild(ub);
       return;
     }
     var row = el("div", "msg assistant" + (fresh ? " enter" : ""));
@@ -609,11 +647,119 @@ function autosize(input) {
 function updateSendState() {
   var input = byId("chat-input");
   var btn = byId("chat-send");
-  btn.disabled = !input.value.trim();
+  btn.disabled = !input.value.trim() && !chatAttachments.length && !uploadingCount;
+}
+
+function attachmentHref(a) {
+  var base = "/api/uploads/" + encodeURIComponent(a.id);
+  return remoteToken ? base + "?token=" + encodeURIComponent(remoteToken) : base;
+}
+
+function attachmentList(list) {
+  var wrap = el("div", "msg-attachments");
+  list.forEach(function (a) {
+    if (!a || !a.id) return;
+    var link = el("a", "attach-link");
+    link.href = attachmentHref(a);
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (a.type && a.type.indexOf("image/") === 0) {
+      var img = document.createElement("img");
+      img.className = "attach-thumb";
+      img.alt = a.name || "anexo";
+      img.loading = "lazy";
+      img.src = link.href;
+      link.appendChild(img);
+    }
+    link.appendChild(el("span", "attach-name", a.name || "anexo"));
+    wrap.appendChild(link);
+  });
+  return wrap;
+}
+
+function renderAttachments() {
+  var box = byId("attach-chips");
+  if (!box) return;
+  box.textContent = "";
+  if (!chatAttachments.length && !uploadingCount) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  chatAttachments.forEach(function (a) {
+    var chip = el("span", "attach-chip");
+    chip.appendChild(el("span", "attach-chip-name", a.name || "anexo"));
+    var rm = el("button", "attach-chip-remove", "×");
+    rm.type = "button";
+    rm.setAttribute("aria-label", "Remover anexo " + (a.name || ""));
+    rm.addEventListener("click", function () {
+      chatAttachments = chatAttachments.filter(function (x) { return x.id !== a.id; });
+      renderAttachments();
+      updateSendState();
+    });
+    chip.appendChild(rm);
+    box.appendChild(chip);
+  });
+  if (uploadingCount) box.appendChild(el("span", "attach-chip uploading", "Enviando anexo..."));
+}
+
+function uploadFile(file) {
+  if (!file) return Promise.resolve(null);
+  if (file.size > 8 * 1024 * 1024) {
+    setFeedback(byId("chat-feedback"), "Anexo maior que 8 MB: " + (file.name || "arquivo"), true, 6000);
+    return Promise.resolve(null);
+  }
+  return new Promise(function (resolve) {
+    var reader = new FileReader();
+    reader.onerror = function () { resolve(null); };
+    reader.onload = function () {
+      uploadingCount += 1;
+      updateSendState();
+      postJSON("/api/uploads", {
+        name: file.name || "anexo",
+        type: file.type || "",
+        data: String(reader.result || "")
+      })
+        .then(function (meta) {
+          if (meta && meta.id) {
+            chatAttachments.push(meta);
+            if (meta.type && meta.type.indexOf("image/") === 0) {
+              var input = byId("chat-input");
+              if (input && !input.value.trim()) input.placeholder = "Pergunte algo sobre a imagem";
+            }
+          }
+          resolve(meta);
+        })
+        .catch(function (err) {
+          if (err && err.status === 401) showLogin();
+          setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao enviar o anexo", true, 6000);
+          resolve(null);
+        })
+        .then(function () {
+          uploadingCount = Math.max(0, uploadingCount - 1);
+          renderAttachments();
+          updateSendState();
+        });
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function uploadFiles(fileList) {
+  var files = [];
+  if (fileList && fileList.length) {
+    for (var i = 0; i < fileList.length; i++) files.push(fileList[i]);
+  }
+  return files.reduce(function (chain, file) {
+    return chain.then(function () { return uploadFile(file); });
+  }, Promise.resolve());
 }
 
 function sendChat(text) {
   var message = String(text || "").trim();
+  if (uploadingCount) return;
+  var attachments = chatAttachments.slice();
+  if (!message && attachments.length) message = "Analise os anexos enviados.";
   if (!message) return;
   var conv = currentConversation();
   if (!conv) return;
@@ -621,25 +767,33 @@ function sendChat(text) {
   var input = byId("chat-input");
   input.value = "";
   autosize(input);
+  chatAttachments = [];
+  renderAttachments();
   updateSendState();
 
   pending[convId] = { text: "", at: Date.now() };
   if (state) {
     if (!Array.isArray(conv.messages)) conv.messages = [];
-    conv.messages.push({ id: "local", role: "user", text: message, ts: new Date().toISOString() });
+    conv.messages.push({ id: "local", role: "user", text: message, ts: new Date().toISOString(), attachments: attachments });
   }
   nearBottom = true;
   renderChat();
 
-  postJSON("/api/chat", { message: message, conversationId: convId })
+  postJSON("/api/chat", {
+    message: message,
+    conversationId: convId,
+    attachments: attachments.map(function (a) { return a.id; })
+  })
     .then(function () { return refreshState(); })
     .catch(function () {
       delete pending[convId];
       if (!byId("chat-input").value) {
-        byId("chat-input").value = message;
+        byId("chat-input").value = message === "Analise os anexos enviados." ? "" : message;
         autosize(byId("chat-input"));
-        updateSendState();
       }
+      chatAttachments = attachments.concat(chatAttachments);
+      renderAttachments();
+      updateSendState();
       refreshState();
     });
 }
@@ -1001,6 +1155,15 @@ function renderNews() {
     ? "Atualizado em " + formatDate(news.updatedAt)
     : "Ainda não buscado. Use o botão acima para buscar.";
   var savedHint = byId("news-saved-hint");
+  var sourceHint = byId("news-source-hint");
+  if (sourceHint) {
+    var newsCfg = (state && state.config && state.config.news) || {};
+    var newsTimesCfg = Array.isArray(newsCfg.times) && newsCfg.times.length ? newsCfg.times : [newsCfg.at || "08:00"];
+    sourceHint.textContent = (newsCfg.sourceMode === "custom"
+      ? "Fontes: personalizado (feeds ativos + buscas por prompt e interesses)."
+      : "Fontes: automático (Google News pelas buscas do prompt e interesses; feeds ignorados).")
+      + " Horários: " + newsTimesCfg.join(", ") + ".";
+  }
   if (savedHint) {
     var savedCount = (news.saved || []).length;
     savedHint.textContent = savedCount
@@ -1337,6 +1500,307 @@ function renderSites() {
   });
 }
 
+// ---------- notificações ----------
+
+function markNotificationRead(id) {
+  return postJSON("/api/notifications/read", id && id !== "all" ? { id: id } : {})
+    .then(function () { return refreshState(); });
+}
+
+function renderNotifications() {
+  var list = (state && state.notifications) || [];
+  var unread = list.filter(function (n) { return !n.read; }).length;
+  var badge = byId("notif-badge");
+  if (badge) {
+    badge.hidden = unread === 0;
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+  }
+  var toggle = byId("notif-toggle");
+  if (toggle) {
+    toggle.classList.toggle("has-unread", unread > 0);
+    toggle.setAttribute("aria-expanded", notifPanelOpen ? "true" : "false");
+  }
+  var panel = byId("notif-panel");
+  if (panel) panel.hidden = !notifPanelOpen;
+  var ul = byId("notif-list");
+  if (!ul) return;
+  ul.textContent = "";
+  if (!list.length) {
+    ul.appendChild(el("li", "empty", "Nenhuma notificação."));
+    return;
+  }
+  list.forEach(function (n) {
+    var li = el("li", "notif-item" + (n.read ? "" : " unread"));
+    var btn = el("button", "notif-open");
+    btn.type = "button";
+    btn.appendChild(el("span", "notif-title", n.title || n.kind || "Aviso"));
+    if (n.text) btn.appendChild(el("span", "notif-text", n.text));
+    btn.appendChild(el("span", "notif-meta", formatDate(n.ts)));
+    btn.title = "Marcar como lida" + (n.link ? " e abrir" : "");
+    btn.addEventListener("click", function () {
+      markNotificationRead(n.id).then(function () {
+        if (n.link && byId("view-" + n.link)) switchView(n.link);
+      });
+    });
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+}
+
+// ---------- provedores ----------
+
+function parseProviderModels(text) {
+  var out = [];
+  String(text || "").split(/\r?\n/).forEach(function (line) {
+    var raw = line.trim();
+    if (!raw) return;
+    var parts = raw.split("|").map(function (p) { return p.trim(); });
+    var id = parts[0] || "";
+    if (!id) return;
+    var model = { id: id, name: parts[1] || id };
+    var caps = (parts[2] || "text").toLowerCase();
+    model.input = caps.indexOf("image") !== -1 ? ["text", "image"] : ["text"];
+    var ctx = Number(parts[3]);
+    if (isFinite(ctx) && ctx > 0) model.contextWindow = Math.round(ctx);
+    var maxTok = Number(parts[4]);
+    if (isFinite(maxTok) && maxTok > 0) model.maxTokens = Math.round(maxTok);
+    if (caps.indexOf("reasoning") !== -1 || caps.indexOf("raciocinio") !== -1 || caps.indexOf("raciocínio") !== -1) model.reasoning = true;
+    out.push(model);
+  });
+  return out;
+}
+
+function formatProviderModels(models) {
+  return (models || []).map(function (m) {
+    var line = [m.id || "", m.name || "", (m.input || ["text"]).join(","), m.contextWindow || "", m.maxTokens || ""];
+    while (line.length > 3 && (line[line.length - 1] === "" || line[line.length - 1] == null)) line.pop();
+    return line.join(" | ");
+  }).join("\n");
+}
+
+function resetProviderForm() {
+  editingProvider = "";
+  var nameInput = byId("provider-name");
+  if (nameInput) {
+    nameInput.value = "";
+    nameInput.removeAttribute("readonly");
+  }
+  var baseInput = byId("provider-baseurl");
+  if (baseInput) baseInput.value = "";
+  var keyInput = byId("provider-apikey");
+  if (keyInput) {
+    keyInput.value = "";
+    keyInput.placeholder = "Cole a chave ou deixe em branco";
+  }
+  var modelsInput = byId("provider-models");
+  if (modelsInput) modelsInput.value = "";
+  var apiSel = byId("provider-api");
+  if (apiSel) apiSel.value = "openai-completions";
+  var clearWrap = byId("provider-clear-key-wrap");
+  if (clearWrap) clearWrap.hidden = true;
+  var clearBox = byId("provider-clear-key");
+  if (clearBox) clearBox.checked = false;
+  var submit = byId("provider-submit");
+  if (submit) submit.textContent = "Adicionar provedor";
+  var cancel = byId("provider-cancel");
+  if (cancel) cancel.hidden = true;
+}
+
+function editProvider(name) {
+  var list = providersCache || [];
+  var p = null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].name === name) { p = list[i]; break; }
+  }
+  if (!p) return;
+  editingProvider = p.name;
+  var nameInput = byId("provider-name");
+  if (nameInput) {
+    nameInput.value = p.name;
+    nameInput.setAttribute("readonly", "readonly");
+  }
+  setVal("provider-baseurl", p.baseUrl || "");
+  var apiSel = byId("provider-api");
+  if (apiSel) apiSel.value = p.api || "openai-completions";
+  var keyInput = byId("provider-apikey");
+  if (keyInput) {
+    keyInput.value = "";
+    keyInput.placeholder = p.hasKey ? "Chave salva (termina em " + (p.apiKeyLast4 || "????") + "); deixe em branco para manter" : "Sem chave salva";
+  }
+  setVal("provider-models", formatProviderModels(p.models));
+  var clearWrap = byId("provider-clear-key-wrap");
+  if (clearWrap) clearWrap.hidden = !p.hasKey;
+  var clearBox = byId("provider-clear-key");
+  if (clearBox) clearBox.checked = false;
+  var submit = byId("provider-submit");
+  if (submit) submit.textContent = "Salvar alterações";
+  var cancel = byId("provider-cancel");
+  if (cancel) cancel.hidden = false;
+  setFeedback(byId("provider-feedback"), "");
+  switchSettingsTab("provedores");
+}
+
+function renderProviders() {
+  var list = byId("provider-list");
+  if (!list) return;
+  list.textContent = "";
+  if (!providersCache) {
+    list.appendChild(el("li", "empty", "Carregando provedores..."));
+    return;
+  }
+  if (!providersCache.length) {
+    list.appendChild(el("li", "empty", "Nenhum provedor cadastrado."));
+    return;
+  }
+  providersCache.forEach(function (p) {
+    var li = el("li", "goal-item");
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", "site-name", p.name));
+    head.appendChild(el("span", "goal-pct", (p.api || "openai-completions") + (p.hasKey ? " · chave ..." + (p.apiKeyLast4 || "") : " · sem chave")));
+    li.appendChild(head);
+    li.appendChild(el("p", "goal-detail", p.baseUrl || ""));
+    var modelText = (p.models || []).map(function (m) {
+      var caps = (m.input || ["text"]).join("+");
+      return (m.id || "") + " (" + caps + (m.contextWindow ? ", " + m.contextWindow + " tokens" : "") + ")";
+    }).join("; ");
+    if (modelText) li.appendChild(el("p", "goal-detail", modelText));
+    var actions = el("div", "goal-actions");
+    var edit = el("button", "btn mini", "Editar");
+    edit.type = "button";
+    edit.addEventListener("click", function () { editProvider(p.name); });
+    var del = el("button", "btn mini", "Excluir");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      api("/api/providers/" + encodeURIComponent(p.name), { method: "DELETE" })
+        .then(function () {
+          if (editingProvider === p.name) resetProviderForm();
+          models = null;
+          modelsLoadedAt = 0;
+          setFeedback(byId("provider-feedback"), "Provedor removido");
+          return Promise.all([loadProviders(), loadModels(true), refreshState()]);
+        })
+        .catch(function (err) { setFeedback(byId("provider-feedback"), err && err.message ? err.message : "Falha ao excluir o provedor", true); });
+    });
+    actions.appendChild(edit);
+    actions.appendChild(del);
+    li.appendChild(actions);
+    list.appendChild(li);
+  });
+}
+
+function loadProviders() {
+  return api("/api/providers")
+    .then(function (data) {
+      providersCache = Array.isArray(data && data.providers) ? data.providers : [];
+      renderProviders();
+      renderModelCapabilities();
+    })
+    .catch(function () {
+      if (!providersCache) providersCache = [];
+      renderProviders();
+    });
+}
+
+function findModelMeta(provider, model) {
+  var list = providersCache || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].name !== provider) continue;
+    var models = list[i].models || [];
+    for (var j = 0; j < models.length; j++) {
+      if (models[j].id === model) return models[j];
+    }
+  }
+  return null;
+}
+
+function formatTokens(n) {
+  var num = Number(n) || 0;
+  if (num >= 1000000) return (num / 1000000).toFixed(num % 1000000 === 0 ? 0 : 1) + "M";
+  if (num >= 1000) return Math.round(num / 1000) + "k";
+  return String(num);
+}
+
+function renderModelCapabilities() {
+  var box = byId("model-capabilities");
+  if (!box || !state) return;
+  box.textContent = "";
+  var cfgModel = (state.config && state.config.model) || {};
+  var chat = cfgModel.chat || {};
+  if (modelFormDirty) {
+    chat = { provider: val("model-chat-provider") || chat.provider, model: val("model-chat-model") || chat.model };
+  }
+  var meta = findModelMeta(chat.provider, chat.model);
+  var hasImage = meta ? (meta.input || []).indexOf("image") !== -1 : /(vl|vision|omni|4o|gemini)/i.test(chat.model || "");
+  var effort = val("model-effort") || cfgModel.effort || "medium";
+  var chips = [];
+  chips.push({ label: (chat.provider ? chat.provider + "/" : "") + (chat.model || "sem modelo"), cls: "cap-model" });
+  chips.push({ label: "Texto", cls: "cap-yes" });
+  chips.push({ label: hasImage ? "Visão" : "Sem visão", cls: hasImage ? "cap-yes" : "cap-no" });
+  if (meta && meta.reasoning) chips.push({ label: "Raciocínio", cls: "cap-yes" });
+  if (meta && meta.contextWindow) chips.push({ label: "Contexto " + formatTokens(meta.contextWindow), cls: "cap-info" });
+  if (meta && meta.maxTokens) chips.push({ label: "Saída " + formatTokens(meta.maxTokens), cls: "cap-info" });
+  chips.push({ label: "Esforço " + effort, cls: "cap-info" });
+  chips.forEach(function (c) {
+    box.appendChild(el("span", "cap-chip " + (c.cls || ""), c.label));
+  });
+  if (!meta) {
+    box.appendChild(el("span", "hint cap-note", "Sem metadados em models.json para este modelo; visão inferida pelo nome."));
+  }
+}
+
+// ---------- tempos múltiplos ----------
+
+function normalizeTimeInput(value) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
+  if (!m) return "";
+  var h = Number(m[1]);
+  var mi = Number(m[2]);
+  if (!isFinite(h) || !isFinite(mi) || h > 23 || mi > 59) return "";
+  return ("0" + h).slice(-2) + ":" + ("0" + mi).slice(-2);
+}
+
+function addTimeToList(listName, value) {
+  var norm = normalizeTimeInput(value);
+  if (!norm) return false;
+  var list = listName === "news" ? newsTimesDraft : briefTimesDraft;
+  if (list.indexOf(norm) === -1) list.push(norm);
+  list.sort();
+  if (list.length > 12) list.length = 12;
+  renderTimeChips();
+  return true;
+}
+
+function renderTimeChips() {
+  var pairs = [
+    { id: "news-times-list", list: newsTimesDraft },
+    { id: "briefing-times-list", list: briefTimesDraft }
+  ];
+  pairs.forEach(function (pair) {
+    var box = byId(pair.id);
+    if (!box) return;
+    box.textContent = "";
+    if (!pair.list.length) {
+      box.appendChild(el("span", "hint", "Nenhum horário; será usado 08:00."));
+      return;
+    }
+    pair.list.forEach(function (t) {
+      var chip = el("span", "time-chip");
+      chip.appendChild(el("span", null, t));
+      var rm = el("button", "time-chip-remove", "×");
+      rm.type = "button";
+      rm.setAttribute("aria-label", "Remover horário " + t);
+      rm.addEventListener("click", function () {
+        var list = pair.id === "news-times-list" ? newsTimesDraft : briefTimesDraft;
+        var idx = list.indexOf(t);
+        if (idx !== -1) list.splice(idx, 1);
+        renderTimeChips();
+      });
+      chip.appendChild(rm);
+      box.appendChild(chip);
+    });
+  });
+}
+
 // ---------- configurações ----------
 
 function renderConfig() {
@@ -1346,9 +1810,20 @@ function renderConfig() {
 
   setVal("config-prompt", news.prompt || "");
   setVal("config-interests", news.interests || "");
-  setVal("config-at", news.at || "");
+  setVal("config-at", news.at || "08:00");
   setVal("news-prompt-inline", news.prompt || "");
   setVal("news-interests-inline", news.interests || "");
+  var sourceSel = byId("news-source-mode");
+  if (sourceSel && document.activeElement !== sourceSel) {
+    sourceSel.value = news.sourceMode === "custom" ? "custom" : "auto";
+  }
+
+  var newsTimes = Array.isArray(news.times) && news.times.length ? news.times : [news.at || "08:00"];
+  var newsSig = newsTimes.join(",");
+  if (newsSig !== newsTimesSig) {
+    newsTimesSig = newsSig;
+    newsTimesDraft = newsTimes.slice();
+  }
 
   var enabled = byId("config-enabled");
   if (enabled && document.activeElement !== enabled) enabled.checked = !!news.enabled;
@@ -1368,6 +1843,13 @@ function renderConfig() {
   var briefingOn = byId("briefing-enabled");
   if (briefingOn && document.activeElement !== briefingOn) briefingOn.checked = !!briefing.enabled;
   setVal("briefing-at", briefing.at || "08:00");
+  var briefTimes = Array.isArray(briefing.times) && briefing.times.length ? briefing.times : [briefing.at || "08:00"];
+  var briefSig = briefTimes.join(",");
+  if (briefSig !== briefTimesSig) {
+    briefTimesSig = briefSig;
+    briefTimesDraft = briefTimes.slice();
+  }
+  renderTimeChips();
   var pro = cfg.proactivity || {};
   var level = byId("proactivity-level");
   if (level && document.activeElement !== level) level.value = pro.level || "normal";
@@ -1394,7 +1876,12 @@ function renderConfig() {
 
   renderCostForm();
 
+  var effortSel = byId("model-effort");
+  if (effortSel && document.activeElement !== effortSel && !modelFormDirty) {
+    effortSel.value = ((cfg.model || {}).effort || "medium");
+  }
   renderModelSelects();
+  renderModelCapabilities();
 }
 
 function renderCostForm() {
@@ -1576,6 +2063,7 @@ function onProviderChange(role) {
 function loadModels(force) {
   if (!force && models && Date.now() - modelsLoadedAt < 60000) {
     renderModelSelects();
+    renderModelCapabilities();
     return Promise.resolve();
   }
   var fb = byId("model-feedback");
@@ -1584,12 +2072,14 @@ function loadModels(force) {
       models = Array.isArray(data && data.groups) ? data.groups : [];
       modelsLoadedAt = Date.now();
       renderModelSelects();
+      renderModelCapabilities();
       if (data && data.error && fb) setFeedback(fb, "Aviso ao listar modelos: " + data.error, true, 6000);
     })
     .catch(function () {
       if (!models) models = [];
       modelsLoadedAt = Date.now();
       renderModelSelects();
+      renderModelCapabilities();
       if (fb) setFeedback(fb, "Não foi possível carregar a lista de modelos", true);
     });
 }
@@ -1960,6 +2450,8 @@ function renderHandoff() {
 function render() {
   if (!state) return;
   renderStatus();
+  renderNotifications();
+  renderAttachments();
   renderChat();
   renderQuestions();
   renderDock();
@@ -2034,6 +2526,7 @@ function connectEvents() {
   source.addEventListener("news_done", function () { refreshState(); });
   source.addEventListener("research_done", function () { refreshState(); });
   source.addEventListener("brief_done", function () { refreshState(); });
+  source.addEventListener("notification", function () { refreshState(); });
 
   source.onerror = function () {
     source.close();
@@ -2113,6 +2606,77 @@ function setup() {
   });
   updateSendState();
 
+  // anexos: botão, colar e arrastar
+  var chatFile = byId("chat-file");
+  byId("chat-attach").addEventListener("click", function () { chatFile.click(); });
+  chatFile.addEventListener("change", function () {
+    if (!chatFile.files || !chatFile.files.length) return;
+    uploadFiles(chatFile.files).then(function () {
+      chatFile.value = "";
+      renderAttachments();
+      updateSendState();
+      chatInput.focus();
+    });
+  });
+  chatInput.addEventListener("paste", function (ev) {
+    var data = ev.clipboardData || window.clipboardData;
+    var files = data && data.files;
+    if (files && files.length) {
+      ev.preventDefault();
+      uploadFiles(files).then(function () { chatInput.focus(); });
+    }
+  });
+  chatForm.addEventListener("dragover", function (ev) {
+    ev.preventDefault();
+    chatForm.classList.add("dragging");
+  });
+  chatForm.addEventListener("dragleave", function () { chatForm.classList.remove("dragging"); });
+  chatForm.addEventListener("drop", function (ev) {
+    ev.preventDefault();
+    chatForm.classList.remove("dragging");
+    if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+      uploadFiles(ev.dataTransfer.files).then(function () { chatInput.focus(); });
+    }
+  });
+
+  // notificações
+  byId("notif-toggle").addEventListener("click", function () {
+    notifPanelOpen = !notifPanelOpen;
+    renderNotifications();
+  });
+  byId("notif-close").addEventListener("click", function () {
+    notifPanelOpen = false;
+    renderNotifications();
+  });
+  byId("notif-read-all").addEventListener("click", function () {
+    markNotificationRead("all").catch(function () {});
+  });
+  byId("notif-clear").addEventListener("click", function () {
+    postJSON("/api/notifications/clear", {})
+      .then(function () { return refreshState(); })
+      .catch(function () {});
+  });
+
+  // status do bot abre os detalhes da conversa
+  byId("bot-status").addEventListener("click", function () {
+    var form = byId("handoff-form");
+    if (form.hidden) {
+      form.hidden = false;
+      byId("handoff-toggle").setAttribute("aria-expanded", "true");
+      renderHandoff();
+    }
+    var goal = byId("handoff-goal");
+    if (goal) goal.focus();
+  });
+
+  // modo ativo
+  byId("presence-toggle").addEventListener("click", function () {
+    var active = !!(state && state.presence && state.presence.active);
+    postJSON("/api/presence", { active: !active })
+      .then(function () { return refreshState(); })
+      .catch(function () { setFeedback(byId("handoff-feedback"), "Falha ao alternar o modo ativo", true); });
+  });
+
   var scroller = byId("chat-scroll");
   scroller.addEventListener("scroll", function () {
     nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
@@ -2126,7 +2690,12 @@ function setup() {
   byId("thread-main-item").addEventListener("click", function () { openConversation("main"); });
   byId("thread-search").addEventListener("input", renderThreads);
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape") closeDrawer();
+    if (ev.key !== "Escape") return;
+    closeDrawer();
+    if (notifPanelOpen) {
+      notifPanelOpen = false;
+      renderNotifications();
+    }
   });
 
   // painel de trabalho
@@ -2259,14 +2828,25 @@ function setup() {
   });
 
   // configurações: notícias
+  byId("news-time-add").addEventListener("click", function () {
+    if (!addTimeToList("news", val("config-at"))) setFeedback(byId("config-feedback"), "Informe um horário válido", true);
+    else setFeedback(byId("config-feedback"), "");
+  });
   byId("config-news-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var fb = byId("config-feedback");
+    var times = newsTimesDraft.slice();
+    var typed = normalizeTimeInput(val("config-at"));
+    if (typed && times.indexOf(typed) === -1) times.push(typed);
+    times.sort();
+    if (!times.length) times = ["08:00"];
     postJSON("/api/config", {
       news: {
         prompt: val("config-prompt"),
         interests: val("config-interests"),
-        at: val("config-at"),
+        sourceMode: val("news-source-mode") === "custom" ? "custom" : "auto",
+        times: times,
+        at: times[0],
         enabled: byId("config-enabled").checked
       }
     })
@@ -2294,10 +2874,16 @@ function setup() {
   byId("model-bg-provider").addEventListener("change", function () { onProviderChange("bg"); });
   byId("model-chat-model").addEventListener("change", function () {
     modelFormDirty = true;
+    renderModelCapabilities();
     setFeedback(byId("model-feedback"), "");
   });
   byId("model-bg-model").addEventListener("change", function () {
     modelFormDirty = true;
+    setFeedback(byId("model-feedback"), "");
+  });
+  byId("model-effort").addEventListener("change", function () {
+    modelFormDirty = true;
+    renderModelCapabilities();
     setFeedback(byId("model-feedback"), "");
   });
 
@@ -2315,7 +2901,8 @@ function setup() {
     postJSON("/api/config", {
       model: {
         chat: { provider: chatProvider, model: chatModel },
-        background: { provider: bgProvider, model: bgModel }
+        background: { provider: bgProvider, model: bgModel },
+        effort: val("model-effort") || "medium"
       }
     })
       .then(function () {
@@ -2330,6 +2917,53 @@ function setup() {
     models = null;
     modelsLoadedAt = 0;
     loadModels(true);
+  });
+
+  // provedores
+  byId("provider-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var fb = byId("provider-feedback");
+    var name = val("provider-name").trim();
+    var baseUrl = val("provider-baseurl").trim();
+    if (!name) {
+      setFeedback(fb, "Informe o nome do provedor", true);
+      return;
+    }
+    if (!baseUrl) {
+      setFeedback(fb, "Informe o endereço base", true);
+      return;
+    }
+    var modelsList = parseProviderModels(val("provider-models"));
+    if (!modelsList.length) {
+      setFeedback(fb, "Informe pelo menos um modelo (id | nome | capacidades | contexto)", true);
+      return;
+    }
+    var payload = {
+      baseUrl: baseUrl,
+      api: val("provider-api"),
+      apiKey: val("provider-apikey").trim(),
+      models: modelsList,
+      clearKey: !!(byId("provider-clear-key") && byId("provider-clear-key").checked)
+    };
+    var editing = editingProvider;
+    var request = editing
+      ? postJSON("/api/providers/" + encodeURIComponent(editing), payload, "PATCH")
+      : postJSON("/api/providers", Object.assign({ name: name }, payload));
+    request
+      .then(function () {
+        resetProviderForm();
+        models = null;
+        modelsLoadedAt = 0;
+        setFeedback(fb, editing ? "Provedor atualizado" : "Provedor adicionado");
+        return Promise.all([loadProviders(), loadModels(true), refreshState()]);
+      })
+      .catch(function (err) {
+        setFeedback(fb, err && err.message ? err.message : "Falha ao salvar o provedor", true);
+      });
+  });
+  byId("provider-cancel").addEventListener("click", function () {
+    resetProviderForm();
+    setFeedback(byId("provider-feedback"), "");
   });
 
   // login remoto
@@ -2490,6 +3124,10 @@ function setup() {
   });
 
   // configurações: proatividade
+  byId("briefing-time-add").addEventListener("click", function () {
+    if (!addTimeToList("brief", val("briefing-at"))) setFeedback(byId("proactivity-feedback"), "Informe um horário válido", true);
+    else setFeedback(byId("proactivity-feedback"), "");
+  });
   byId("proactivity-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var fb = byId("proactivity-feedback");
@@ -2502,8 +3140,13 @@ function setup() {
       setFeedback(fb, "Informe um limite entre 0 e 20", true);
       return;
     }
+    var briefTimes = briefTimesDraft.slice();
+    var briefTyped = normalizeTimeInput(val("briefing-at"));
+    if (briefTyped && briefTimes.indexOf(briefTyped) === -1) briefTimes.push(briefTyped);
+    briefTimes.sort();
+    if (!briefTimes.length) briefTimes = ["08:00"];
     postJSON("/api/config", {
-      briefing: { enabled: byId("briefing-enabled").checked, at: val("briefing-at") },
+      briefing: { enabled: byId("briefing-enabled").checked, times: briefTimes, at: briefTimes[0] },
       proactivity: {
         level: val("proactivity-level"),
         quietHours: [val("quiet-start"), val("quiet-end")],
@@ -2517,6 +3160,16 @@ function setup() {
         return refreshState();
       })
       .catch(function () { setFeedback(fb, "Falha ao salvar a proatividade", true); });
+  });
+
+  byId("presence-run").addEventListener("click", function () {
+    var fb = byId("proactivity-feedback");
+    postJSON("/api/presence/run", {})
+      .then(function (data) {
+        setFeedback(fb, data && data.delivered ? "Check-in entregue no chat" : "Check-in não entregue");
+        return refreshState();
+      })
+      .catch(function () { setFeedback(fb, "Falha ao entregar o check-in", true); });
   });
 
   byId("brief-run").addEventListener("click", function () {
@@ -2700,9 +3353,11 @@ function setup() {
   refreshState().then(function () {
     if (state) connectEvents();
     loadModels(false);
+    loadProviders();
   });
   if (typeof EventSource === "undefined") {
     loadModels(false);
+    loadProviders();
   }
 }
 

@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b1b1d">
 <title>OPIN BOT</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/logo.svg">
 <script>try{var savedTheme=localStorage.getItem("opin.theme.effective");if(savedTheme)document.documentElement.setAttribute("data-theme",savedTheme);var savedAccent=localStorage.getItem("opin.accent");if(savedAccent)document.documentElement.setAttribute("data-accent",savedAccent);}catch(e){}</script>
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -64,17 +66,34 @@
           <button type="button" class="icon-btn dock-toggle" id="dock-toggle" aria-label="Painel de trabalho" aria-expanded="true" aria-controls="workspace-dock" title="Painel de trabalho">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
           </button>
-          <button type="button" class="icon-btn" id="handoff-toggle" aria-label="Detalhes e handoff da conversa" aria-expanded="false" aria-controls="handoff-form" title="Detalhes e handoff">
+          <button type="button" class="icon-btn notif-btn" id="notif-toggle" aria-label="Notificações" aria-expanded="false" aria-controls="notif-panel" title="Notificações">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span class="notif-badge" id="notif-badge" hidden>0</span>
+          </button>
+          <button type="button" class="icon-btn" id="handoff-toggle" aria-label="Detalhes e handoff da conversa" aria-expanded="false" aria-controls="handoff-form" title="Status, objetivo e próximo passo da conversa">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2"/></svg>
           </button>
           <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
-          <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
-          <button type="button" class="icon-btn" id="presence-toggle" title="Ativar modo ativo" aria-label="Modo ativo">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          <button type="button" class="run-status" id="bot-status" role="status" aria-live="polite" title="Abrir status da conversa">ocioso</button>
+          <button type="button" class="icon-btn presence-pill" id="presence-toggle" title="Modo ativo" aria-label="Modo ativo" aria-pressed="false">
+            <span class="presence-dot" aria-hidden="true"></span>
+            <span id="presence-label">Ocioso</span>
           </button>
         </div>
       </header>
+      <div class="notif-panel" id="notif-panel" hidden role="region" aria-label="Notificações">
+        <div class="notif-head">
+          <strong>Notificações</strong>
+          <div class="row">
+            <button type="button" class="btn mini" id="notif-read-all">Marcar todas como lidas</button>
+            <button type="button" class="btn mini" id="notif-clear">Limpar</button>
+            <button type="button" class="btn mini" id="notif-close">Fechar</button>
+          </div>
+        </div>
+        <ul class="notif-list" id="notif-list"></ul>
+      </div>
       <form class="handoff" id="handoff-form" hidden>
+        <p class="hint handoff-hint">Status é só um rótulo manual da conversa, exibido no topo e no painel de trabalho. Objetivo e próximo passo guardam o contexto para você e para o modelo. O especialista escolhido soma as instruções da persona nesta conversa.</p>
         <div class="field-row">
           <div class="field">
             <label for="handoff-status">Status</label>
@@ -111,11 +130,19 @@
           </div>
           <div class="question-stack" id="question-stack" aria-live="polite"></div>
           <form class="composer" id="chat-form">
-            <label class="sr-only" for="chat-input">Mensagem</label>
-            <textarea id="chat-input" rows="1" placeholder="Mensagem" autocomplete="off" required></textarea>
-            <button type="submit" id="chat-send" class="send" aria-label="Enviar mensagem" title="Enviar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-            </button>
+            <div class="attach-chips" id="attach-chips" hidden></div>
+            <p class="feedback composer-feedback" id="chat-feedback" role="status" aria-live="polite"></p>
+            <div class="composer-row">
+              <button type="button" class="composer-btn" id="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo (ou cole e arraste aqui)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a5.1 5.1 0 0 1-7.2-7.2l9.3-9.3a3.4 3.4 0 0 1 4.8 4.8l-9.2 9.2a1.7 1.7 0 0 1-2.4-2.4l8.5-8.5"/></svg>
+              </button>
+              <input type="file" id="chat-file" multiple hidden>
+              <label class="sr-only" for="chat-input">Mensagem</label>
+              <textarea id="chat-input" rows="1" placeholder="Mensagem" autocomplete="off"></textarea>
+              <button type="submit" id="chat-send" class="send" aria-label="Enviar mensagem" title="Enviar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
           </form>
         </div>
         <aside class="workspace-dock" id="workspace-dock" aria-label="Painel de trabalho">
@@ -148,6 +175,7 @@
           <button type="button" id="news-refresh" class="btn primary">Buscar agora</button>
         </header>
         <p class="hint" id="news-updated">Ainda não buscado.</p>
+        <p class="hint" id="news-source-hint"></p>
         <p class="hint" id="news-saved-hint"></p>
         <div class="panel">
           <div class="field">
@@ -386,6 +414,7 @@
           <h2 id="h-config">Configurações</h2>
           <button type="button" class="set-tab active" data-set="geral">Geral</button>
           <button type="button" class="set-tab" data-set="modelos">Modelos</button>
+          <button type="button" class="set-tab" data-set="provedores">Provedores</button>
           <button type="button" class="set-tab" data-set="persona">Persona</button>
           <button type="button" class="set-tab" data-set="noticias">Notícias</button>
           <button type="button" class="set-tab" data-set="proatividade">Proatividade</button>
@@ -433,12 +462,77 @@
                   <select id="model-bg-model"></select>
                 </div>
               </div>
+              <div class="panel">
+                <p class="field-label">Desempenho do chat</p>
+                <div class="field">
+                  <label for="model-effort">Esforço de raciocínio</label>
+                  <select id="model-effort">
+                    <option value="off">off (sem raciocínio)</option>
+                    <option value="minimal">minimal</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium (padrão)</option>
+                    <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                    <option value="max">max</option>
+                  </select>
+                  <p class="hint">Repassado ao Pi como --thinking. Níveis altos pensam mais e custam mais tokens.</p>
+                </div>
+                <p class="field-label">Capacidades do modelo do chat</p>
+                <div class="capabilities" id="model-capabilities" aria-live="polite"></div>
+              </div>
               <div class="row">
                 <button type="submit" class="btn primary">Salvar modelos</button>
                 <button type="button" id="models-reload" class="btn">Recarregar lista</button>
                 <span class="feedback" id="model-feedback" role="status" aria-live="polite"></span>
               </div>
             </form>
+          </div>
+
+          <div class="set-panel" id="set-provedores">
+            <h3>Provedores</h3>
+            <p class="hint">Os provedores ficam em models.json do Pi (~/.pi/agent/models.json) e valem para o Pi e para o OPIN BOT. A chave nunca volta para a tela; só os quatro últimos caracteres.</p>
+            <form id="provider-form">
+              <div class="panel">
+                <div class="field-row">
+                  <div class="field">
+                    <label for="provider-name">Nome</label>
+                    <input type="text" id="provider-name" maxlength="40" placeholder="Ex.: meugateway" required>
+                  </div>
+                  <div class="field">
+                    <label for="provider-api">Tipo de API</label>
+                    <select id="provider-api">
+                      <option value="openai-completions">openai-completions</option>
+                      <option value="openai-responses">openai-responses</option>
+                      <option value="anthropic-messages">anthropic-messages</option>
+                      <option value="google-generative-ai">google-generative-ai</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="provider-baseurl">Endereço base (baseUrl)</label>
+                  <input type="text" id="provider-baseurl" inputmode="url" placeholder="https://api.exemplo.com/v1" required>
+                </div>
+                <div class="field">
+                  <label for="provider-apikey">Chave de API</label>
+                  <input type="text" id="provider-apikey" autocomplete="off" placeholder="Cole a chave ou deixe em branco para manter">
+                  <label class="check" for="provider-clear-key" id="provider-clear-key-wrap" hidden>
+                    <input type="checkbox" id="provider-clear-key">
+                    <span>Remover a chave salva</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="provider-models">Modelos (um por linha: id | nome | capacidades | contexto)</label>
+                  <textarea id="provider-models" rows="4" spellcheck="false" placeholder="meu-modelo | Meu Modelo | text,image | 128000"></textarea>
+                  <p class="hint">Capacidades aceitam text e image. Contexto em tokens, opcional. Exemplo: nvidia/nemotron-3.5-super-vl:free | Nemotron 3.5 | text,image | 128000</p>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary" id="provider-submit">Adicionar provedor</button>
+                  <button type="button" class="btn" id="provider-cancel" hidden>Cancelar edição</button>
+                  <span class="feedback" id="provider-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </form>
+            <ul class="card-list" id="provider-list"></ul>
           </div>
 
           <div class="set-panel" id="set-persona">
@@ -481,16 +575,26 @@
                   <label for="config-interests">Interesses</label>
                   <textarea id="config-interests" rows="3"></textarea>
                 </div>
-                <div class="field-row">
-                  <div class="field">
-                    <label for="config-at">Horário diário</label>
-                    <input type="time" id="config-at">
-                  </div>
-                  <label class="check" for="config-enabled">
-                    <input type="checkbox" id="config-enabled">
-                    <span>Notícias diárias ativas</span>
-                  </label>
+                <div class="field">
+                  <label for="news-source-mode">Modo das fontes</label>
+                  <select id="news-source-mode">
+                    <option value="auto">Automático (Google News pelas buscas do prompt e interesses)</option>
+                    <option value="custom">Personalizado (feeds ativos + buscas)</option>
+                  </select>
+                  <p class="hint">No automático, as buscas saem do prompt e de cada interesse. No personalizado, os feeds ativos abaixo entram junto com as buscas.</p>
                 </div>
+                <div class="field">
+                  <label for="config-at">Horários das notícias</label>
+                  <div class="inline-form">
+                    <input type="time" id="config-at" value="08:00">
+                    <button type="button" class="btn" id="news-time-add">Adicionar horário</button>
+                  </div>
+                  <div class="time-chips" id="news-times-list" aria-live="polite"></div>
+                </div>
+                <label class="check" for="config-enabled">
+                  <input type="checkbox" id="config-enabled">
+                  <span>Notícias diárias ativas</span>
+                </label>
                 <div class="row">
                   <button type="submit" class="btn primary">Salvar notícias</button>
                   <span class="feedback" id="config-feedback" role="status" aria-live="polite"></span>
@@ -509,8 +613,13 @@
                   <span>Entregar brief proativo no chat</span>
                 </label>
                 <div class="field">
-                  <label for="briefing-at">Horário do brief</label>
-                  <input type="time" id="briefing-at">
+                  <label for="briefing-at">Horários do brief</label>
+                  <div class="inline-form">
+                    <input type="time" id="briefing-at" value="08:00">
+                    <button type="button" class="btn" id="briefing-time-add">Adicionar horário</button>
+                  </div>
+                  <div class="time-chips" id="briefing-times-list" aria-live="polite"></div>
+                  <p class="hint">O brief roda em cada horário listado, respeitando horário de silêncio e o máximo diário.</p>
                 </div>
                 <p class="field-label">Nível de interrupção</p>
                 <div class="field">

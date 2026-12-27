@@ -13,6 +13,7 @@ import {
 } from "./lib/config.mjs";
 import { Store, actionTarget, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
+import { addProvider, deleteProvider, getProvider, listProviders, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
 import { effectiveSandbox, sandboxCapabilities } from "./lib/sandbox.mjs";
 import { runResearch } from "./lib/research.mjs";
@@ -203,14 +204,96 @@ export function createApp(options = {}) {
   const collector = options.collector || collectNews;
   const researchFetch = options.researchFetch || globalThis.fetch;
   const modelsProvider = options.modelsProvider || listPiModels;
+  const providersPath = options.providersPath || modelsFilePath();
   const autoStartScheduler = options.autoStartScheduler !== false;
 
   let cfg = loadConfig(configPath);
   const store = new Store(dataDir, memoryDir);
+  const uploadsDir = path.join(dataDir, "uploads");
+  const UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
   const bot = { status: "ocioso", activity: "" };
   const sseClients = new Set();
   let lastPresenceAt = Date.now();
+
+  function notify({ kind = "aviso", title = "", text = "", link = "" } = {}) {
+    const entry = store.addNotification({ kind, title, text, link });
+    broadcast("notification", { notification: entry });
+    return entry;
+  }
+
+  function readUploadsIndex() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(uploadsDir, "index.json"), "utf8"));
+      return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeUploadsIndex(index) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    const file = path.join(uploadsDir, "index.json");
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(index, null, 2) + "\n", "utf8");
+    fs.renameSync(tmp, file);
+  }
+
+  function saveUpload({ name = "", type = "", data = "" } = {}) {
+    const raw = typeof data === "string" ? data : "";
+    const match = /^data:([^;,]+)?;base64,(.*)$/s.exec(raw);
+    const declaredType = match ? (match[1] || "") : String(type || "");
+    const b64 = (match ? match[2] : raw).replace(/\s+/g, "");
+    if (!b64 || !/^[A-Za-z0-9+/=_-]+$/.test(b64)) {
+      const err = new Error("conteúdo do anexo inválido");
+      err.status = 400;
+      throw err;
+    }
+    const buffer = Buffer.from(b64, "base64");
+    if (!buffer.length) {
+      const err = new Error("anexo vazio");
+      err.status = 400;
+      throw err;
+    }
+    if (buffer.length > UPLOAD_MAX_BYTES) {
+      const err = new Error("anexo maior que 8 MB");
+      err.status = 413;
+      throw err;
+    }
+    const id = "att_" + crypto.randomBytes(6).toString("hex");
+    const base = path.basename(String(name || "anexo")).replace(/[^\w.\-() ]+/g, "_").slice(0, 80) || "anexo";
+    const file = `${id}__${base}`;
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    fs.writeFileSync(path.join(uploadsDir, file), buffer);
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(declaredType) ? declaredType : "application/octet-stream";
+    const meta = { id, name: base, type: mime, size: buffer.length, file, path: path.join(uploadsDir, file), ts: new Date().toISOString() };
+    const index = readUploadsIndex();
+    index[id] = meta;
+    const ids = Object.keys(index);
+    if (ids.length > 300) {
+      for (const oldId of ids.slice(0, ids.length - 300)) {
+        try { fs.unlinkSync(path.join(uploadsDir, index[oldId].file)); } catch {}
+        delete index[oldId];
+      }
+    }
+    writeUploadsIndex(index);
+    return meta;
+  }
+
+  function getUpload(id) {
+    const index = readUploadsIndex();
+    return index[id] || null;
+  }
+
+  function publicAttachment(meta) {
+    return {
+      id: meta.id,
+      name: meta.name,
+      type: meta.type,
+      size: meta.size,
+      url: `/api/uploads/${meta.id}`
+    };
+  }
 
   function snapshot() {
     return {
@@ -254,6 +337,7 @@ export function createApp(options = {}) {
       },
       news: store.state.news,
       activity: store.state.activity,
+      notifications: store.state.notifications.slice(-60).reverse(),
       memoryUpdatedAt: store.state.meta.memoryUpdatedAt || null
     };
   }
@@ -333,8 +417,9 @@ export function createApp(options = {}) {
     return `\n\n[Especialista ativo: ${expert.name}]\n${expert.instructions}`.trimEnd();
   }
 
-  async function getPi(conversationId, target, { expertId = "" } = {}) {
-    const modelKey = `${target.provider}/${target.model}`;
+  async function getPi(conversationId, target, { expertId = "", attachments = [] } = {}) {
+    const effort = cfg.model.effort || "medium";
+    const modelKey = `${target.provider}/${target.model}@${effort}`;
     const toolsEnabled = cfg.sandbox?.tools !== false;
     const systemPrompt = buildPersona(cfg, { tools: toolsEnabled }) + expertSuffix(expertId);
     const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
@@ -362,9 +447,12 @@ export function createApp(options = {}) {
       model: target.model,
       sessionId,
       ephemeral: false,
-      extraArgs: toolsEnabled
-        ? ["--system-prompt", systemPrompt, "--no-extensions"]
-        : ["--system-prompt", systemPrompt, "--no-tools", "--no-extensions"],
+      extraArgs: [
+        "--system-prompt", systemPrompt,
+        "--thinking", effort,
+        "--no-extensions",
+        ...(toolsEnabled ? [] : ["--no-tools"])
+      ],
       timeoutMs: 180000
     });
     if (typeof client.start === "function") await client.start();
@@ -400,7 +488,7 @@ export function createApp(options = {}) {
     return chatQueue;
   }
 
-  async function handleChat({ conversationId = "main", message }) {
+  async function handleChat({ conversationId = "main", message, attachments = [] }) {
     const conv = store.getConversation(conversationId);
     if (!conv) return;
     store.setConversationStatus(conversationId, "em andamento");
@@ -411,6 +499,13 @@ export function createApp(options = {}) {
       const contextParts = [];
       if (memory.main.trim()) contextParts.push(`[Memória principal do usuário]\n${memory.main.trim().slice(0, 6000)}`);
       if (memory.temp.trim()) contextParts.push(`[Memória temporária da sessão]\n${memory.temp.trim().slice(0, 3000)}`);
+      const fileParts = (Array.isArray(attachments) ? attachments : [])
+        .map((a) => getUpload(a && a.id))
+        .filter(Boolean)
+        .map((meta) => `- ${meta.name} (${meta.type}, ${meta.size} bytes): ${meta.path}`);
+      if (fileParts.length) {
+        contextParts.push(`[Anexos enviados nesta mensagem: abra os arquivos pelo caminho quando precisar]\n${fileParts.join("\n")}`);
+      }
       const promptText = contextParts.length ? `${contextParts.join("\n\n")}\n\n[Mensagem do usuário]\n${message}` : message;
       const attempts = buildAttempts(cfg.model.chat, cfg.model.fallbacks);
       let lastError = null;
@@ -419,7 +514,7 @@ export function createApp(options = {}) {
         let streamed = false;
         let reasoning = "";
         try {
-          const client = await getPi(conversationId, target, { expertId: conv.expertId || "" });
+          const client = await getPi(conversationId, target, { expertId: conv.expertId || "", attachments: fileParts });
           setBot("trabalhando", "pensando");
           const result = await client.prompt(promptText, {
             onDelta: (delta) => {
@@ -552,6 +647,7 @@ export function createApp(options = {}) {
         prompt: cfg.news.prompt,
         interests: cfg.news.interests,
         limit: cfg.news.limit,
+        sourceMode: cfg.news.sourceMode || "auto",
         feeds: store.enabledFeeds()
       });
       const items = Array.isArray(result?.items) ? result.items : [];
@@ -560,6 +656,9 @@ export function createApp(options = {}) {
         store.recordSiteUses(result.sources, "Notícias");
       }
       logActivity("news", `Buscou ${items.length} notícia${items.length === 1 ? "" : "s"} (${reason})`);
+      if (reason === "agenda") {
+        notify({ kind: "news", title: "Notícias atualizadas", text: `${items.length} notícia${items.length === 1 ? "" : "s"} buscada${items.length === 1 ? "" : "s"}.`, link: "noticias" });
+      }
       broadcast("news_done", { count: items.length });
     } catch (err) {
       const detail = String(err?.message || err).slice(0, 300);
@@ -702,6 +801,7 @@ export function createApp(options = {}) {
     }
     const approval = store.addApproval({ kind, label, payload, status: "pendente" });
     logActivity("approval", `Aprovação pendente: ${kind} ${target}`.slice(0, 140));
+    notify({ kind: "approval", title: "Ação aguardando aprovação", text: `${label || kind}: ${target}`.slice(0, 300), link: "aprovacoes" });
     broadcastState();
     return { approval, executed: false };
   }
@@ -883,6 +983,7 @@ export function createApp(options = {}) {
       const title = `Brief das ${localTimeKey(now)}`;
       const entry = store.addMessage("main", "assistant", `${greeting}. Resumo do dia:`, { card: { title, lines } });
       logActivity("brief", `Brief entregue (${reason})`);
+      notify({ kind: "brief", title, text: lines[0] || "", link: "conversa" });
       broadcast("brief_done", { delivered: true });
       broadcastState();
       return { delivered: true, lines, messageId: entry?.id || "" };
@@ -933,6 +1034,7 @@ export function createApp(options = {}) {
       const entry = store.addMessage("main", "assistant", `${title}:`, { card: { title, lines } });
       logActivity("presence", `Check-in entregue (${reason})`);
       lastPresenceAt = Date.now();
+      if (reason === "agenda") notify({ kind: "presence", title, text: lines[0] || "", link: "conversa" });
       broadcastState();
       return { delivered: true, lines, messageId: entry?.id || "" };
     } catch (err) {
@@ -1253,13 +1355,17 @@ export function createApp(options = {}) {
     const timeKey = localTimeKey(now);
     const dayOfWeek = now.getDay();
 
-    if (cfg.news.enabled && cfg.news.at === timeKey && store.state.meta.lastNewsDate !== dateKey) {
-      store.markNewsRun(dateKey);
+    const newsTimes = Array.isArray(cfg.news.times) && cfg.news.times.length ? cfg.news.times : [cfg.news.at];
+    const newsSlot = `${dateKey}|${timeKey}`;
+    if (cfg.news.enabled && newsTimes.includes(timeKey) && !store.newsSlotRan(newsSlot)) {
+      store.markNewsSlot(newsSlot, dateKey);
       await refreshNews({ reason: "agenda" });
     }
 
-    if (cfg.briefing.enabled && cfg.briefing.at === timeKey && store.state.meta.lastBriefDate !== dateKey) {
-      store.markBriefRun(dateKey);
+    const briefTimes = Array.isArray(cfg.briefing.times) && cfg.briefing.times.length ? cfg.briefing.times : [cfg.briefing.at];
+    const briefSlot = `${dateKey}|${timeKey}`;
+    if (cfg.briefing.enabled && briefTimes.includes(timeKey) && !store.briefSlotRan(briefSlot)) {
+      store.markBriefSlot(briefSlot, dateKey);
       await runBrief({ reason: "agenda", now });
     }
 
@@ -1278,6 +1384,7 @@ export function createApp(options = {}) {
         reminder.done = true;
         store.addChat("assistant", `Lembrete: ${reminder.text}`);
         logActivity("reminder", `Entregou lembrete: ${reminder.text}`);
+        notify({ kind: "reminder", title: "Lembrete", text: reminder.text, link: "conversa" });
         broadcastState();
       }
     }
@@ -1434,11 +1541,118 @@ export function createApp(options = {}) {
   }
 
   async function handleApi(req, res, pathname, method, url) {
+    let m;
     if (method === "GET" && pathname === "/api/state") return sendJson(res, 200, snapshot());
 
     if (method === "GET" && pathname === "/api/models") {
       const data = await getModels();
       return sendJson(res, 200, data);
+    }
+
+    // ---------- provedores (models.json do Pi) ----------
+
+    if (method === "GET" && pathname === "/api/providers") {
+      return sendJson(res, 200, { providers: listProviders(providersPath) });
+    }
+
+    if (method === "POST" && pathname === "/api/providers") {
+      const body = await readBody(req);
+      const provider = addProvider(providersPath, {
+        name: body.name,
+        baseUrl: body.baseUrl,
+        api: body.api,
+        apiKey: body.apiKey,
+        models: body.models
+      });
+      modelsCache = null;
+      resetPi();
+      logActivity("provider", `Provedor cadastrado: ${provider.name}`);
+      broadcastState();
+      return sendJson(res, 201, provider);
+    }
+
+    m = /^\/api\/providers\/([^/]+)$/.exec(pathname);
+    if (m && method === "GET") {
+      const provider = getProvider(providersPath, m[1]);
+      if (!provider) return sendJson(res, 404, { error: "provedor não encontrado" });
+      return sendJson(res, 200, provider);
+    }
+    if (m && (method === "PATCH" || method === "PUT")) {
+      const body = await readBody(req);
+      const provider = updateProvider(providersPath, m[1], {
+        baseUrl: body.baseUrl,
+        api: body.api,
+        apiKey: body.apiKey,
+        clearKey: body.clearKey === true,
+        models: body.models
+      });
+      modelsCache = null;
+      resetPi();
+      logActivity("provider", `Provedor atualizado: ${provider.name}`);
+      broadcastState();
+      return sendJson(res, 200, provider);
+    }
+    if (m && method === "DELETE") {
+      const result = deleteProvider(providersPath, m[1]);
+      modelsCache = null;
+      resetPi();
+      logActivity("provider", `Provedor removido: ${result.name}`);
+      broadcastState();
+      return sendJson(res, 200, result);
+    }
+
+    // ---------- anexos ----------
+
+    if (method === "POST" && pathname === "/api/uploads") {
+      const body = await readBody(req, Math.ceil((UPLOAD_MAX_BYTES * 4) / 3) + 65536);
+      const meta = saveUpload({ name: body.name, type: body.type, data: body.data });
+      logActivity("upload", `Anexo salvo: ${meta.name} (${meta.size} bytes)`);
+      broadcastState();
+      return sendJson(res, 201, publicAttachment(meta));
+    }
+
+    m = /^\/api\/uploads\/([^/]+)$/.exec(pathname);
+    if (m && method === "GET") {
+      const meta = getUpload(m[1]);
+      if (!meta) return sendJson(res, 404, { error: "anexo não encontrado" });
+      let data;
+      try {
+        data = fs.readFileSync(meta.path);
+      } catch {
+        return sendJson(res, 404, { error: "arquivo do anexo ausente" });
+      }
+      const safeName = encodeURIComponent(meta.name).replace(/'/g, "%27");
+      res.writeHead(200, {
+        "content-type": meta.type || "application/octet-stream",
+        "content-disposition": `inline; filename*=UTF-8''${safeName}`,
+        "content-length": String(data.length),
+        "cache-control": "no-store"
+      });
+      return res.end(data);
+    }
+
+    // ---------- notificações ----------
+
+    if (method === "GET" && pathname === "/api/notifications") {
+      const list = store.state.notifications.slice(-60).reverse();
+      return sendJson(res, 200, {
+        notifications: list,
+        unread: list.filter((n) => !n.read).length
+      });
+    }
+
+    if (method === "POST" && pathname === "/api/notifications/read") {
+      const body = await readBody(req);
+      const result = store.markNotificationRead(typeof body.id === "string" && body.id ? body.id : "all");
+      if (!result) return sendJson(res, 404, { error: "notificação não encontrada" });
+      broadcastState();
+      return sendJson(res, 200, result);
+    }
+
+    if (method === "POST" && pathname === "/api/notifications/clear") {
+      const result = store.clearNotifications();
+      broadcastState();
+      return sendJson(res, 200, result);
     }
 
     if (method === "GET" && pathname === "/api/events") {
@@ -1499,7 +1713,7 @@ export function createApp(options = {}) {
       return sendJson(res, 201, result);
     }
 
-    let m = /^\/api\/approvals\/([^/]+)$/.exec(pathname);
+    m = /^\/api\/approvals\/([^/]+)$/.exec(pathname);
     if (m && method === "POST") {
       const body = await readBody(req);
       const approval = await decideApproval(m[1], {
@@ -1541,6 +1755,7 @@ export function createApp(options = {}) {
       });
       if (!question) return sendJson(res, 400, { error: "texto obrigatório" });
       logActivity("question", `Pergunta aberta: ${question.text.slice(0, 80)}`);
+      notify({ kind: "question", title: "Pergunta aguardando resposta", text: question.text, link: "conversa" });
       broadcast("question_open", { questionId: question.id });
       broadcastState();
       return sendJson(res, 201, { question });
@@ -1579,11 +1794,15 @@ export function createApp(options = {}) {
       if (!message) return sendJson(res, 400, { error: "mensagem vazia" });
       const conv = store.getConversation(conversationId);
       if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
-      store.addMessage(conversationId, "user", message);
+      const attachmentIds = Array.isArray(body.attachments)
+        ? body.attachments.map((a) => (typeof a === "string" ? a : a && a.id)).filter(Boolean).slice(0, 8)
+        : [];
+      const attachments = attachmentIds.map((id) => getUpload(String(id))).filter(Boolean).map(publicAttachment);
+      store.addMessage(conversationId, "user", message, { attachments });
       if (conv.parallel && !conv.title.trim()) store.autoTitleConversation(conversationId, message);
       broadcastState();
-      sendJson(res, 200, { accepted: true, conversationId });
-      enqueueChat({ conversationId, message });
+      sendJson(res, 200, { accepted: true, conversationId, attachments });
+      enqueueChat({ conversationId, message, attachments });
       return;
     }
 
@@ -1867,6 +2086,7 @@ export function createApp(options = {}) {
       return sendJson(res, 200, expert);
     }
     if (m && method === "DELETE") {
+      if (m[1] === "exp_geral") return sendJson(res, 400, { error: "o especialista Geral é o padrão e não pode ser excluído" });
       if (!store.deleteExpert(m[1])) return sendJson(res, 404, { error: "especialista não encontrado" });
       resetPi();
       broadcastState();
@@ -1994,16 +2214,29 @@ export function createApp(options = {}) {
 
     if (method === "POST" && pathname === "/api/config") {
       const body = await readBody(req);
+      // Compatibilidade: um `at` isolado continua valendo como horário único.
+      if (body.news && typeof body.news === "object" && !Array.isArray(body.news) && body.news.at !== undefined && body.news.times === undefined) {
+        body.news.times = [body.news.at];
+      }
+      if (body.briefing && typeof body.briefing === "object" && !Array.isArray(body.briefing) && body.briefing.at !== undefined && body.briefing.times === undefined) {
+        body.briefing.times = [body.briefing.at];
+      }
       const previous = cfg;
       cfg = saveConfig(configPath, deepMerge(cfg, body));
       const chatChanged = JSON.stringify(cfg.model.chat) !== JSON.stringify(previous.model.chat);
+      const effortChanged = cfg.model.effort !== previous.model.effort;
       const personaChanged = JSON.stringify(cfg.persona) !== JSON.stringify(previous.persona);
-      if (chatChanged || personaChanged) resetPi();
+      if (chatChanged || effortChanged || personaChanged) resetPi();
       broadcastState();
       return sendJson(res, 200, { ok: true, config: cfg });
     }
 
     if (method === "GET" && pathname === "/api/config") return sendJson(res, 200, cfg);
+
+    if (method === "POST" && pathname === "/api/presence/run") {
+      const result = await runPresenceCheck({ reason: "manual", now: new Date(), checkQuiet: false });
+      return sendJson(res, 200, result);
+    }
 
     if (method === "POST" && pathname === "/api/presence") {
       const body = await readBody(req);

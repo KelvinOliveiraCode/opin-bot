@@ -391,7 +391,13 @@ test("especialistas: instruções entram no system prompt e a orquestração jun
     const addr = await app.listen(0);
     const post = postTo(addr.url);
 
-    assert.equal(app.snapshot().experts.length, 3);
+    const initial = app.snapshot().experts;
+    assert.ok(initial.length >= 12);
+    const general = initial.find((e) => e.id === "exp_geral");
+    assert.ok(general);
+    assert.equal(general.name, "Geral");
+    assert.equal((await post("/api/experts/exp_geral", {}, "DELETE")).status, 400);
+    assert.ok(app.snapshot().experts.some((e) => e.id === "exp_geral"));
     const expert = await (await post("/api/experts", { name: "Advogado", instructions: "Cite a lei" })).json();
     assert.ok(expert.id);
     const patchedExpert = await (await post(`/api/experts/${expert.id}`, { instructions: "Cite a lei e o artigo" }, "PATCH")).json();
@@ -439,7 +445,7 @@ test("especialistas: instruções entram no system prompt e a orquestração jun
 
     const del = await post(`/api/experts/${expert.id}`, {}, "DELETE");
     assert.equal(del.status, 200);
-    assert.equal(app.snapshot().conversations.find((x) => x.id === conv.id).expertId, "");
+    assert.equal(app.snapshot().conversations.find((x) => x.id === conv.id).expertId, "exp_geral");
   } finally {
     await app.close();
     fs.rmSync(setup.dir, { recursive: true, force: true });
@@ -606,4 +612,338 @@ test("teto diario de custo e opcional e vem desligado por padrao", () => {
   assert.equal(DEFAULT_CONFIG.model.dailyCapUsd, 0);
   assert.equal(clampConfig({}).model.dailyCapUsd, 0);
   assert.equal(clampConfig({ model: { dailyCapUsd: 1 } }).model.dailyCapUsd, 1);
+});
+
+test("provedores: CRUD em models.json, chave mascarada e cache de modelos invalidado", async () => {
+  const setup = tempSetup();
+  const providersPath = path.join(setup.dir, "models.json");
+  fs.writeFileSync(providersPath, JSON.stringify({ providers: {} }, null, 2));
+  let modelCalls = 0;
+  const modelsProvider = async () => {
+    modelCalls += 1;
+    return { groups: [{ provider: "fake", models: [{ id: "modelo-1" }] }] };
+  };
+  const app = createApp({
+    ...setup,
+    rootDir,
+    providersPath,
+    modelsProvider,
+    piFactory: fakePiFactory().factory,
+    collector: fakeCollector(),
+    autoStartScheduler: false
+  });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const getJson = async (p) => (await fetch(`${addr.url}${p}`)).json();
+
+    const payload = {
+      name: "meu-provedor",
+      baseUrl: "https://api.example.com/v1/",
+      api: "openai-completions",
+      apiKey: "sk-secret-abcd1234",
+      models: [{ id: "modelo-1", name: "Modelo 1", input: ["text", "image"], contextWindow: 128000 }]
+    };
+    const createRes = await post("/api/providers", payload);
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.name, "meu-provedor");
+    assert.equal(created.baseUrl, "https://api.example.com/v1");
+    assert.equal(created.hasKey, true);
+    assert.equal(created.apiKeyLast4, "1234");
+    assert.equal("apiKey" in created, false);
+    assert.equal(created.models.length, 1);
+    assert.deepEqual(created.models[0].input, ["text", "image"]);
+    assert.equal(created.models[0].contextWindow, 128000);
+
+    const disk = JSON.parse(fs.readFileSync(providersPath, "utf8"));
+    assert.equal(disk.providers["meu-provedor"].apiKey, "sk-secret-abcd1234");
+
+    const list = await getJson("/api/providers");
+    assert.equal(list.providers.length, 1);
+    assert.equal(list.providers[0].hasKey, true);
+    assert.equal("apiKey" in list.providers[0], false);
+
+    const one = await getJson("/api/providers/meu-provedor");
+    assert.equal(one.name, "meu-provedor");
+    assert.equal(one.apiKeyLast4, "1234");
+
+    assert.equal((await post("/api/providers", payload)).status, 409);
+    assert.equal((await post("/api/providers", { ...payload, name: "sem-modelos", models: [] })).status, 400);
+    assert.equal((await post("/api/providers", { ...payload, name: "url-ruim", baseUrl: "ftp://x" })).status, 400);
+    assert.equal((await post("/api/providers", { ...payload, name: "nome invalido" })).status, 400);
+
+    await getJson("/api/models");
+    await getJson("/api/models");
+    assert.equal(modelCalls, 1);
+
+    const patchRes = await post("/api/providers/meu-provedor", {
+      baseUrl: "https://api2.example.com/v1/",
+      models: [{ id: "modelo-2", name: "Modelo 2", input: ["text"], contextWindow: 64000 }]
+    }, "PATCH");
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.baseUrl, "https://api2.example.com/v1");
+    assert.equal(patched.models[0].id, "modelo-2");
+    assert.equal(patched.hasKey, true);
+    assert.equal(patched.apiKeyLast4, "1234");
+    assert.equal(JSON.parse(fs.readFileSync(providersPath, "utf8")).providers["meu-provedor"].apiKey, "sk-secret-abcd1234");
+    await getJson("/api/models");
+    assert.equal(modelCalls, 2);
+
+    const rekey = await (await post("/api/providers/meu-provedor", { apiKey: "sk-new-key-5678" }, "PATCH")).json();
+    assert.equal(rekey.hasKey, true);
+    assert.equal(rekey.apiKeyLast4, "5678");
+
+    const cleared = await (await post("/api/providers/meu-provedor", { clearKey: true }, "PATCH")).json();
+    assert.equal(cleared.hasKey, false);
+    assert.equal(cleared.apiKeyLast4, "");
+    assert.equal("apiKey" in JSON.parse(fs.readFileSync(providersPath, "utf8")).providers["meu-provedor"], false);
+    await getJson("/api/models");
+    assert.equal(modelCalls, 3);
+
+    assert.equal((await post("/api/providers/nao-existe", { baseUrl: "https://x.example" }, "PATCH")).status, 404);
+    assert.equal((await fetch(`${addr.url}/api/providers/nao-existe`)).status, 404);
+
+    const delRes = await post("/api/providers/meu-provedor", {}, "DELETE");
+    assert.equal(delRes.status, 200);
+    assert.deepEqual(await delRes.json(), { ok: true, name: "meu-provedor" });
+    assert.equal((await getJson("/api/providers")).providers.length, 0);
+    assert.equal((await post("/api/providers/meu-provedor", {}, "DELETE")).status, 404);
+    await getJson("/api/models");
+    assert.equal(modelCalls, 4);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("anexos: upload, leitura, rejeição de lixo e caminho real injetado no prompt do chat", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const pi = fakePiFactory({ reply: "Li o anexo." });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const content = "conteudo do anexo 123";
+    const upRes = await post("/api/uploads", {
+      name: "nota.txt",
+      type: "text/plain",
+      data: "data:text/plain;base64," + Buffer.from(content, "utf8").toString("base64")
+    });
+    assert.equal(upRes.status, 201);
+    const up = await upRes.json();
+    assert.match(up.id, /^att_/);
+    assert.equal(up.name, "nota.txt");
+    assert.equal(up.type, "text/plain");
+    assert.equal(up.size, Buffer.byteLength(content));
+    assert.equal(up.url, `/api/uploads/${up.id}`);
+
+    const dl = await fetch(`${addr.url}${up.url}`);
+    assert.equal(dl.status, 200);
+    assert.equal(dl.headers.get("content-type"), "text/plain");
+    assert.equal(Buffer.from(await dl.arrayBuffer()).toString("utf8"), content);
+    assert.equal((await fetch(`${addr.url}/api/uploads/att_nao_existe`)).status, 404);
+
+    assert.equal((await post("/api/uploads", { name: "vazio.txt", type: "text/plain", data: "" })).status, 400);
+    assert.equal((await post("/api/uploads", { name: "lixo.txt", type: "text/plain", data: "%%%nao-base64%%%" })).status, 400);
+
+    const chatRes = await post("/api/chat", { message: "Leia o anexo", attachments: [{ id: up.id }] });
+    assert.equal(chatRes.status, 200);
+    const accepted = await chatRes.json();
+    assert.equal(accepted.accepted, true);
+    assert.equal(accepted.attachments.length, 1);
+    assert.equal(accepted.attachments[0].id, up.id);
+
+    await waitFor(async () => {
+      const main = app.snapshot().conversations.find((c) => c.id === "main");
+      return main.messages.some((m) => m.role === "assistant") ? true : false;
+    });
+    await app.waitForIdle();
+
+    const main = app.snapshot().conversations.find((c) => c.id === "main");
+    const userMsg = main.messages.find((m) => m.role === "user" && m.text === "Leia o anexo");
+    assert.ok(userMsg);
+    assert.equal(userMsg.attachments.length, 1);
+    assert.equal(userMsg.attachments[0].name, "nota.txt");
+
+    assert.equal(pi.calls.length, 1);
+    const prompt = pi.calls[0].text;
+    assert.ok(prompt.includes("[Anexos enviados nesta mensagem"));
+    assert.ok(prompt.includes("nota.txt (text/plain,"));
+    assert.ok(prompt.includes(path.join(setup.dataDir, "uploads")));
+    assert.ok(prompt.includes("Leia o anexo"));
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("notificações: pergunta, leitura, check-in manual sem aviso, brief e limpeza", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    const getNotif = async () => (await (await fetch(`${addr.url}/api/notifications`)).json());
+
+    const qRes = await post("/api/questions", { text: "Qual o prazo?", options: ["Hoje", "Amanhã"] });
+    assert.equal(qRes.status, 201);
+    let list = await getNotif();
+    assert.equal(list.unread, 1);
+    assert.equal(list.notifications.length, 1);
+    assert.equal(list.notifications[0].kind, "question");
+    const notifId = list.notifications[0].id;
+
+    assert.equal((await post("/api/notifications/read", { id: "ntf_nao_existe" })).status, 404);
+    const readOne = await (await post("/api/notifications/read", { id: notifId })).json();
+    assert.equal(readOne.read, true);
+    list = await getNotif();
+    assert.equal(list.unread, 0);
+
+    const presence = await (await post("/api/presence/run", {})).json();
+    assert.equal(presence.delivered, true);
+    assert.equal((await getNotif()).notifications.length, 1);
+
+    const brief = await (await post("/api/briefing/run", {})).json();
+    assert.equal(brief.delivered, true);
+    list = await getNotif();
+    assert.equal(list.notifications.length, 2);
+    assert.equal(list.unread, 1);
+    assert.equal(list.notifications[0].kind, "brief");
+    assert.match(list.notifications[0].title, /^Brief das /);
+
+    const all = await (await post("/api/notifications/read", {})).json();
+    assert.deepEqual(all, { ok: true, all: true });
+    assert.equal((await getNotif()).unread, 0);
+
+    const cleared = await (await post("/api/notifications/clear", {})).json();
+    assert.deepEqual(cleared, { ok: true });
+    list = await getNotif();
+    assert.equal(list.notifications.length, 0);
+    assert.equal(app.snapshot().notifications.length, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("agendador: múltiplos horários de notícias e brief entregam uma vez por slot", async () => {
+  const setup = tempSetup({
+    news: { enabled: true, times: ["08:00", "18:00"] },
+    briefing: { enabled: true, times: ["08:00", "18:00"] },
+    proactivity: { level: "normal", quietHours: ["00:00", "00:01"], dailyCap: 20 }
+  });
+  const collector = fakeCollector();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector, autoStartScheduler: false });
+  const at = (h, m = 0) => new Date(2026, 11, 27, h, m, 0);
+  const briefCards = () => {
+    const main = app.snapshot().conversations.find((c) => c.id === "main");
+    return main.messages.filter((m) => m.card && /^Brief das /i.test(m.card.title || ""));
+  };
+  const notifCount = (kind) => app.snapshot().notifications.filter((n) => n.kind === kind).length;
+  try {
+    await app.tickScheduler(at(8));
+    assert.equal(collector.calls.length, 1);
+    assert.equal(briefCards().length, 1);
+    assert.match(briefCards()[0].card.title, /08:00/);
+    assert.equal(notifCount("news"), 1);
+    assert.equal(notifCount("brief"), 1);
+    assert.equal(app.snapshot().news.items.length, 1);
+
+    await app.tickScheduler(at(8));
+    assert.equal(collector.calls.length, 1);
+    assert.equal(briefCards().length, 1);
+    assert.equal(notifCount("news"), 1);
+    assert.equal(notifCount("brief"), 1);
+
+    await app.tickScheduler(at(12));
+    assert.equal(collector.calls.length, 1);
+    assert.equal(briefCards().length, 1);
+
+    await app.tickScheduler(at(18));
+    assert.equal(collector.calls.length, 2);
+    assert.equal(briefCards().length, 2);
+    assert.match(briefCards()[1].card.title, /18:00/);
+    assert.equal(notifCount("news"), 2);
+    assert.equal(notifCount("brief"), 2);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("effort: --thinking segue o config, muda com reset do Pi e valor inválido vira medium", async () => {
+  const setup = tempSetup({ memory: { autoUpdate: false } });
+  const pi = fakePiFactory({ reply: "Ok" });
+  const app = createApp({ ...setup, rootDir, piFactory: pi.factory, collector: fakeCollector(), autoStartScheduler: false });
+  const assistantCount = () => {
+    const main = app.snapshot().conversations.find((c) => c.id === "main");
+    return main.messages.filter((m) => m.role === "assistant").length;
+  };
+  const thinkingOf = (client) => {
+    const args = client.opts.extraArgs;
+    return args[args.indexOf("--thinking") + 1];
+  };
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    assert.equal(app.cfg.model.effort, "medium");
+
+    await post("/api/chat", { message: "Oi" });
+    await waitFor(async () => assistantCount() >= 1);
+    await app.waitForIdle();
+    assert.equal(pi.clients.length, 1);
+    assert.equal(thinkingOf(pi.clients[0]), "medium");
+
+    const saved = await (await post("/api/config", { model: { effort: "low" } })).json();
+    assert.equal(saved.config.model.effort, "low");
+    assert.equal(app.cfg.model.effort, "low");
+
+    await post("/api/chat", { message: "De novo" });
+    await waitFor(async () => assistantCount() >= 2);
+    await app.waitForIdle();
+    assert.equal(pi.clients.length, 2);
+    assert.equal(thinkingOf(pi.clients[1]), "low");
+
+    const invalid = await (await post("/api/config", { model: { effort: "turbo" } })).json();
+    assert.equal(invalid.config.model.effort, "medium");
+    assert.equal(app.cfg.model.effort, "medium");
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+
+test("notícias: sourceMode auto por padrão e custom usa feeds ativos", async () => {
+  const setup = tempSetup();
+  const collector = fakeCollector();
+  const app = createApp({ ...setup, rootDir, piFactory: fakePiFactory().factory, collector, autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const post = postTo(addr.url);
+    assert.equal(app.snapshot().config.news.sourceMode, "auto");
+
+    const feed = await (await post("/api/feeds", { name: "Feed Tech", url: "https://example.com/feed.xml" })).json();
+    assert.ok(feed.id);
+    assert.equal(feed.enabled, true);
+
+    await app.refreshNews({ reason: "manual" });
+    assert.equal(collector.calls.length, 1);
+    assert.equal(collector.calls[0].sourceMode, "auto");
+    assert.ok(collector.calls[0].feeds.some((f) => f.url === "https://example.com/feed.xml" && f.enabled !== false));
+
+    const saved = await (await post("/api/config", { news: { sourceMode: "custom" } })).json();
+    assert.equal(saved.config.news.sourceMode, "custom");
+    await app.refreshNews({ reason: "manual" });
+    assert.equal(collector.calls.length, 2);
+    assert.equal(collector.calls[1].sourceMode, "custom");
+    assert.ok(collector.calls[1].feeds.some((f) => f.url === "https://example.com/feed.xml"));
+
+    const invalid = await (await post("/api/config", { news: { sourceMode: "qualquer" } })).json();
+    assert.equal(invalid.config.news.sourceMode, "auto");
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
 });

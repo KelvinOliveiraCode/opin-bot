@@ -1,6 +1,6 @@
 # Handoff do OPIN BOT
 
-Estado em 26 de dezembro de 2026, para continuar o desenvolvimento em outra sessão.
+Estado em 27 de dezembro de 2026, para continuar o desenvolvimento em outra sessão.
 
 ## Localização
 
@@ -27,13 +27,13 @@ node server.mjs
 cd "$env:USERPROFILE\Desktop\OPIN BOT"
 node server.mjs
 
-# Suíte rápida, sem o teste real do Pi (113 testes)
+# Suíte rápida, sem o teste real do Pi (123 testes)
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 
 # Teste real do Pi, leva cerca de dois minutos e depende de rede e provider (4 testes)
 node --test test/pi.test.mjs
 
-# Suíte completa (117 testes com provider disponível)
+# Suíte completa (127 testes com provider disponível)
 node --test
 
 # Início automático, watchdog e launcher
@@ -75,6 +75,15 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 25. Notícias com enriquecimento de página: resolução de links do Google News para a URL da publisher, resumo e imagem extraídos (og/twitter/description, og:image, primeiro parágrafo), com prazo e concorrência limitados. `lib/news.mjs` expõe `extractPageMeta`, `enrichNewsItems`, `resolveGoogleNewsLink`, `isGoogleNewsArticleUrl`.
 26. Modo ativo/ocioso (proatividade): `proactivity.active` (padrão false) e `proactivity.intervalMinutes` (padrão 30, clamp 1..1440), check-in periódico no agendador respeitando horário de silêncio, rota `POST /api/presence`, botão de alternar no cabeçalho do chat e campos no painel de Proatividade.
 27. Ferramentas de agente nativo no chat por padrão: `sandbox.tools` = true (`clampConfig` usa `!== false`), `buildPersona(cfg, { tools })` adapta o system prompt, `/api/permissions` expõe `caps.tools.enabled`. Chat em segundo plano/ephemeral segue com `--no-tools`.
+28. Provedores: `lib/providers.mjs` faz CRUD em `~/.pi/agent/models.json` (fonte de verdade do Pi). A chave nunca volta ao cliente, só `hasKey` e `apiKeyLast4`; cadastro exige nome válido, URL http/https, `api` conhecida e ao menos 1 modelo. Toda mudança limpa o cache de modelos e chama `resetPi()`. Rotas: `GET/POST /api/providers`, `GET/PATCH/DELETE /api/providers/:name` (400, 404, 409).
+29. Anexos e colagem: `POST /api/uploads` aceita data URL ou base64 puro até 8 MiB, `GET /api/uploads/:id` devolve o arquivo, índice em `data/uploads/index.json`. `POST /api/chat` aceita `attachments` (até 8 ids), valida cada id, guarda na mensagem do usuário e injeta os caminhos reais no prompt do Pi. Interface suporta botão, arrastar e soltar e Ctrl+V.
+30. Notificações: `store.notifications` (limite 100), evento SSE `notification`, rotas `GET /api/notifications`, `POST /api/notifications/read` e `POST /api/notifications/clear`. São criadas em brief, notícias agendadas, check-in de presença, aprovação pendente, lembrete entregue e pergunta aberta; o painel fica no topo do chat com badge de não lidas.
+31. Múltiplos horários: `news.times` e `briefing.times` aceitam até 12 horários `HH:MM`; `news.at` e `briefing.at` continuam aceitos como horário único (compatibilidade no `clampConfig` e no POST `/api/config`). O agendador usa slot `${data}|${hora}` para disparar uma vez por horário.
+32. Notícias: `news.sourceMode` alterna entre `auto` (Google News com fallback para feeds padrão) e `custom` (usa só os feeds RSS ativos cadastrados), padrão `auto`. Feeds G1 e Hacker News já vêm ativos. A coleta enriquece cada item com imagem e resumo da página de origem.
+33. Especialistas: 12 padrão, incluindo Geral (`exp_geral`), que é o padrão da conversa e não pode ser excluído (DELETE retorna 400). Ao excluir um especialista em uso, a conversa volta para `exp_geral`.
+34. Effort e capacidades: `model.effort` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, padrão `medium`) vira `--thinking` no Pi e invalidar o effort reseta o Pi. A UI mostra as capacidades do modelo (texto, visão e contexto) e permite trocar o effort.
+35. Temas e identidade visual: 9 temas (`claro`, `escuro`, `sistema`, `meia-noite`, `oceano`, `floresta`, `areia`, `papel`, `contraste`) e 10 acentos (inclui `vermelho` e `ciano`). `public/logo.svg` e `public/favicon.svg` são servidos como favicon e apple-touch-icon.
+36. Testes novos em `test/features.test.mjs`: provedores (CRUD, máscara, cache), anexos (upload, rejeição, caminho no prompt), notificações, agendador multi-slot, effort e `sourceMode`. Total rápido subiu para 123.
 
 ## Arquitetura
 
@@ -89,23 +98,29 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 9. `lib/actions.mjs`: normalização, validação e política das ações aprovadas.
 10. `lib/browser.mjs`: cliente HTTP do relay de navegador.
 11. `lib/goals.mjs`: prompt, parse e decisão do laço de metas.
-12. `public/`: interface sem build, com `index.html`, `app.js` e `styles.css`.
-13. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-14. `test/`: 117 testes rápidos e 4 testes reais do Pi.
+12. `lib/providers.mjs`: CRUD de provedores e modelos em `models.json` do Pi, com chave mascarada.
+13. `public/`: interface sem build, com `index.html`, `app.js`, `styles.css`, `logo.svg` e `favicon.svg`.
+14. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
+15. `test/`: 123 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
 1. Teto diário de custo ficou opcional e desligado por padrão (`model.dailyCapUsd` = 0 em `lib/config.mjs`). Para ligar, basta preencher um valor > 0 em Configurações, Custo, ou no `config.json`.
 2. Watchdog registrado na cópia do Desktop como tarefa agendada "OPINBOT Watchdog": roda no logon e a cada 5 minutos, checa `GET http://127.0.0.1:4780/api/state` e, se não responder 200, sobe `node server.mjs` escondido com o diretório da cópia do Desktop. Grava tentativas em `data\watchdog.log`, não duplica instância e não precisa de admin. Remover com `scripts\uninstall-watchdog.ps1`.
 3. O evento SSE `state` agora leva a pesquisa leve (só contagens de fontes e itens), não os trechos de página. `GET /api/state` continua com a pesquisa completa.
+4. `models.json` do Pi é a fonte de verdade dos provedores; o OPIN BOT só lê e grava esse arquivo. `apiKey` nunca volta em respostas: só `hasKey` e `apiKeyLast4`. `PATCH` só troca a chave se `apiKey` vier string não vazia; `clearKey: true` remove.
+5. Anexos ficam em `data/uploads/` com metadados em `data/uploads/index.json`; o chat só aceita ids existentes e grava os anexos na mensagem do usuário. O prompt recebe os caminhos absolutos para o Pi abrir com as ferramentas nativas.
+6. Compatibilidade de horários: corpo antigo com `news.at` ou `briefing.at` sem `times` vira lista de um item; `clampConfig` deriva `times` do `at` quando `times` está ausente. O `at` passa a refletir o primeiro horário da lista ordenada.
+7. Notificações são geradas pelo servidor em eventos agendados e de fluxo (pergunta, aprovação, brief, notícias, presença, lembrete). Check-in manual (`POST /api/presence/run`) e brief manual não disparam aviso de silêncio; o brief manual ainda registra notificação `brief` por ser entrega explícita.
+8. O rótulo Ativo/Ocioso do modo presença continua visível no mobile; a topbar compacta ícones, chip de modelo e status em telas até 719 px em vez de esconder o texto.
 
 ## Estado de verificação
 
-1. Suíte rápida: 117 testes, 117 passando, 0 falhando (sem o teste real do Pi).
-2. Teste real do Pi: 4 testes, passando na última rodada completa, cerca de 132 segundos.
-3. Smoke em cópia limpa (`opin-clean`, sem `.git`, `data` e `config.json`): `scripts\setup.ps1` detectou Node v24.13.0 e Pi e gerou `config.json` com os padrões.
-4. Sintaxe de `server.mjs`, `lib/news.mjs`, `lib/config.mjs` e `public/app.js` verificada com `node --check`.
-5. Interface validada com navegador real em desktop e em 400x820 antes desta rodada; as mudanças desta rodada (painel de trabalho, perguntas, raciocínio) ainda não foram conferidas em navegador real.
+1. Suíte rápida: 123 testes, 123 passando, 0 falhando (sem o teste real do Pi).
+2. Suíte completa `node --test`: 127 testes, 127 passando, 0 falhando, cerca de 130 s.
+3. Teste real do Pi: 4 testes, passando na última rodada completa.
+4. Sintaxe de `server.mjs`, `lib/config.mjs`, `test/features.test.mjs` e `public/app.js` conferida com `node --check`.
+5. Interface validada com navegador real em desktop e em 400x820 em rodada anterior; os blocos novos desta rodada (provedores, notificações, anexos, esforço, horários múltiplos, temas) e o ajuste mobile da topbar ainda não foram conferidos em navegador real.
 6. O servidor da cópia do Desktop foi reiniciado e responde em `http://127.0.0.1:4780`.
 
 ## O que falta
@@ -118,6 +133,8 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 6. Os sites cadastrados à mão entram como sugestão de aprovação na pesquisa; a busca ainda não usa a lista inteira como fonte.
 7. Gmail, redes sociais, Telegram e compras não estão conectados.
 8. Pendências do Muse (publicação dos textos do Evolith e acompanhamentos pessoais) não foram tocadas; ficam a critério do usuário.
+9. A topbar mobile nova (rótulo Ativo/Ocioso visível com ícones compactos) ainda precisa de conferência visual em largura real de celular.
+10. Provedores são editados em `models.json`, mas o cadastro de modelos no painel usa lista fixa de capacidades e janela de contexto; modelos com campos extras do Pi são preservados, porém não há editor de todos os campos avançados.
 
 ## Armadilhas
 
