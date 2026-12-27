@@ -85,7 +85,7 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 4. `persona.name`, `persona.language`, `persona.tone` e `persona.guidelines` montam o system prompt.
 5. `news.prompt`, `news.interests`, `news.at`, `news.enabled` e `news.limit` controlam a coleta diária.
 6. `briefing.enabled` e `briefing.at` controlam o brief diário; `proactivity.level`, `proactivity.quietHours` e `proactivity.dailyCap` controlam o nível de interrupção, o silêncio e o limite de briefs.
-7. `sandbox.researchEnabled`, `sandbox.maxFetchBytes` e `sandbox.timeoutMs` controlam a pesquisa de fundo.
+7. `sandbox.researchEnabled`, `sandbox.tools`, `sandbox.maxFetchBytes` e `sandbox.timeoutMs` controlam a pesquisa de fundo e as ferramentas no chat.
 8. `browser.profile`, `browser.relayUrl` e `browser.approveSubmit` controlam o cliente do relay de navegador.
 9. `remote.enabled` e `remote.token` controlam o token de API.
 10. `memory.autoUpdate` liga ou desliga a revisão automática da memória.
@@ -97,7 +97,7 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-São 113 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 117 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs

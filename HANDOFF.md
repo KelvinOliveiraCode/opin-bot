@@ -72,6 +72,9 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 22. Portabilidade. `scripts/setup.ps1` confere Node e Pi, gera `config.json` só se não existir e mostra o próximo passo. `scripts/install-start.ps1` chama `scripts/start-hidden.vbs`, que resolve o node sozinho e grava o log em `data\server.log`. Watchdog em `scripts/watchdog.ps1`, registrado por `scripts/install-watchdog.ps1` como tarefa no logon e a cada 5 minutos, sem admin.
 23. Memória do Muse aplicada em `~\.pi\agent\memory.md` (perfil consolidado, 3492 caracteres) e `memorytemp.md` com os marcadores padrão. Dossiê completo local em `data\perfil-kelvin.md`, fora do Git.
 24. README.md reescrito e README.en.md criado no padrão dos outros projetos do Kelvin, sem caminhos da máquina.
+25. Notícias com enriquecimento de página: resolução de links do Google News para a URL da publisher, resumo e imagem extraídos (og/twitter/description, og:image, primeiro parágrafo), com prazo e concorrência limitados. `lib/news.mjs` expõe `extractPageMeta`, `enrichNewsItems`, `resolveGoogleNewsLink`, `isGoogleNewsArticleUrl`.
+26. Modo ativo/ocioso (proatividade): `proactivity.active` (padrão false) e `proactivity.intervalMinutes` (padrão 30, clamp 1..1440), check-in periódico no agendador respeitando horário de silêncio, rota `POST /api/presence`, botão de alternar no cabeçalho do chat e campos no painel de Proatividade.
+27. Ferramentas de agente nativo no chat por padrão: `sandbox.tools` = true (`clampConfig` usa `!== false`), `buildPersona(cfg, { tools })` adapta o system prompt, `/api/permissions` expõe `caps.tools.enabled`. Chat em segundo plano/ephemeral segue com `--no-tools`.
 
 ## Arquitetura
 
@@ -88,7 +91,7 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 11. `lib/goals.mjs`: prompt, parse e decisão do laço de metas.
 12. `public/`: interface sem build, com `index.html`, `app.js` e `styles.css`.
 13. `scripts/`: launcher, setup, início automático, watchdog e build do `OPIN BOT.exe`.
-14. `test/`: 113 testes rápidos e 4 testes reais do Pi.
+14. `test/`: 117 testes rápidos e 4 testes reais do Pi.
 
 ## Decisões desta rodada
 
@@ -98,10 +101,10 @@ O projeto não tem dependências npm. Requer Node 22 ou superior. O ambiente usa
 
 ## Estado de verificação
 
-1. Suíte rápida: 113 testes, 113 passando, 0 falhando (actions 17, browser 11, features 13, goals 19, news 4, research 23, router 13, server 12, sse 1, sem o teste real do Pi).
+1. Suíte rápida: 117 testes, 117 passando, 0 falhando (sem o teste real do Pi).
 2. Teste real do Pi: 4 testes, passando na última rodada completa, cerca de 132 segundos.
 3. Smoke em cópia limpa (`opin-clean`, sem `.git`, `data` e `config.json`): `scripts\setup.ps1` detectou Node v24.13.0 e Pi e gerou `config.json` com os padrões.
-4. Sintaxe de `server.mjs` e `public/app.js` verificada com `node --check`.
+4. Sintaxe de `server.mjs`, `lib/news.mjs`, `lib/config.mjs` e `public/app.js` verificada com `node --check`.
 5. Interface validada com navegador real em desktop e em 400x820 antes desta rodada; as mudanças desta rodada (painel de trabalho, perguntas, raciocínio) ainda não foram conferidas em navegador real.
 6. O servidor da cópia do Desktop foi reiniciado e responde em `http://127.0.0.1:4780`.
 

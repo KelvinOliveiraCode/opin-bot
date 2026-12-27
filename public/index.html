@@ -69,6 +69,9 @@
           </button>
           <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
           <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
+          <button type="button" class="icon-btn" id="presence-toggle" title="Ativar modo ativo" aria-label="Modo ativo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          </button>
         </div>
       </header>
       <form class="handoff" id="handoff-form" hidden>
@@ -537,6 +540,19 @@
                   <button type="button" class="btn" id="brief-run">Entregar brief agora</button>
                   <span class="feedback" id="proactivity-feedback" role="status" aria-live="polite"></span>
                 </div>
+
+                <p class="field-label">Modo ativo</p>
+                <div class="field-row" style="align-items:center;gap:12px;margin-bottom:10px;">
+                  <label class="check" for="proactivity-active" style="display:flex;align-items:center;gap:8px;margin:0;">
+                    <input type="checkbox" id="proactivity-active">
+                    <span>Manter atualizado a cada</span>
+                  </label>
+                  <div class="field" style="margin:0;">
+                    <input type="number" id="proactivity-interval" min="1" max="1440" style="width:80px;">
+                  </div>
+                  <span>minutos</span>
+                  <button type="button" class="btn mini" id="presence-run">Testar agora</button>
+                </div>
               </div>
             </form>
           </div>
@@ -603,6 +619,10 @@
             <h3>Permissões</h3>
             <form id="sandbox-form">
               <div class="panel">
+                <label class="check" for="sandbox-tools">
+                  <input type="checkbox" id="sandbox-tools">
+                  <span>Habilitar ferramentas no chat (agente nativo no PC)</span>
+                </label>
                 <label class="check" for="sandbox-research">
                   <input type="checkbox" id="sandbox-research">
                   <span>Permitir pesquisa de fundo</span>

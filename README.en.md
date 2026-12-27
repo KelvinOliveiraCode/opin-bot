@@ -84,8 +84,8 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 3. `model.fallbacks` lists fallback models in attempt order; `model.prices` stores input and output price per million tokens per `provider/model`; `model.dailyCapUsd` is the optional daily cap, default `0` (disabled).
 4. `persona.name`, `persona.language`, `persona.tone` and `persona.guidelines` build the system prompt.
 5. `news.prompt`, `news.interests`, `news.at`, `news.enabled` and `news.limit` control the daily news collection.
-6. `briefing.enabled` and `briefing.at` control the daily brief; `proactivity.level`, `proactivity.quietHours` and `proactivity.dailyCap` control interruption level, quiet hours and the brief cap.
-7. `sandbox.researchEnabled`, `sandbox.maxFetchBytes` and `sandbox.timeoutMs` control background research.
+6. `briefing.enabled` and `briefing.at` control the daily brief; `proactivity.level`, `proactivity.quietHours`, `proactivity.active`, `proactivity.intervalMinutes` and `proactivity.dailyCap` control interruption level, quiet hours, active/idle mode and the brief cap.
+7. `sandbox.researchEnabled`, `sandbox.tools`, `sandbox.maxFetchBytes` and `sandbox.timeoutMs` control background research and the chat tools.
 8. `browser.profile`, `browser.relayUrl` and `browser.approveSubmit` control the browser relay client.
 9. `remote.enabled` and `remote.token` control the API token.
 10. `memory.autoUpdate` toggles automatic memory review.
@@ -97,7 +97,7 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/goals.test.mjs
 ~~~
 
-That is 113 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 117 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs

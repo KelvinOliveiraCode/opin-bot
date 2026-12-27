@@ -82,30 +82,61 @@ test("dedupeItems remove títulos duplicados normalizados", () => {
   assert.equal(dedupeItems(dup).length, 1);
 });
 
-test("collectNews busca notícias ao vivo", { timeout: 20000 }, async () => {
-  const result = await collectNews({ prompt: "inteligência artificial", limit: 5 });
+import { extractPageMeta, enrichNewsItems, isGoogleNewsArticleUrl, resolveGoogleNewsLink } from "../lib/news.mjs";
 
-  assert.ok(Array.isArray(result.items), "items é array");
-  assert.equal(typeof result.fetchedAt, "string");
-  assert.ok(Array.isArray(result.queries) && result.queries.length > 0, "queries preenchidas");
-
-  for (const item of result.items) {
-    assert.equal(typeof item.id, "string");
-    assert.equal(typeof item.title, "string");
-    assert.ok(item.title.length > 0, "title não vazio");
-    assert.match(item.url, /^https?:\/\//, "url http(s)");
-    assert.equal(typeof item.source, "string");
-    assert.equal(typeof item.summary, "string");
-    assert.ok(item.summary.length <= 320);
-  }
-
-  assert.ok(result.items.length <= 5, "respeita o limit");
-
-  if (result.items.length === 0) {
-    console.warn("Aviso: nenhum item retornado (rede indisponível ou bloqueada).");
-  } else {
-    for (const item of result.items) {
-      assert.ok(item.summary.length <= 320);
+const fakeFetch = (htmlByUrl) => {
+  return async (url, opts) => {
+    const u = typeof url === "string" ? url : (url && url.href ? url.href : String(url));
+    if (u.includes("/_/DotsSplashUi/data/batchexecute")) {
+      const inner = JSON.stringify(["garturlres", "https://publisher.com/article/"]);
+      const body = JSON.stringify([["wrb.fr", "Fbv4je", inner, 1], null, null, null, ""]);
+      const enc = new TextEncoder();
+      return { ok: true, status: 200, text: async () => body, arrayBuffer: async () => enc.encode(body), headers: { get: () => null } };
     }
-  }
+    const body = htmlByUrl[u] || "";
+    return {
+      ok: true,
+      status: 200,
+      url: u,
+      text: async () => String(body),
+      arrayBuffer: async () => {
+        const enc = new TextEncoder();
+        return enc.encode(String(body));
+      },
+      headers: { get: () => null }
+    };
+  };
+};
+
+test("extractPageMeta pega og:title, og:image e primeiro paragrafo", () => {
+  const html = '<title>Titulo Pagina</title><meta property="og:image" content="https://site.com/img.jpg"><meta name="description" content="descricao longa da pagina"><p>Primeiro paragrafo com mais de sessenta caracteres aqui.</p>';
+  const m = extractPageMeta(html, "https://site.com/p");
+  assert.equal(m.title, "Titulo Pagina");
+  assert.equal(m.image, "https://site.com/img.jpg");
+  assert.ok(m.description.includes("descricao longa"));
+});
+
+test("isGoogleNewsArticleUrl reconhece so artigos do Google News", () => {
+  assert.equal(isGoogleNewsArticleUrl("https://news.google.com/rss/articles/ABC123"), true);
+  assert.equal(isGoogleNewsArticleUrl("https://news.google.com/rss/search?q=x"), false);
+  assert.equal(isGoogleNewsArticleUrl("https://example.com/noticia"), false);
+});
+
+test("resolveGoogleNewsLink decodifica via batchexecute", async () => {
+  const fetchImpl = fakeFetch({ "https://news.google.com/rss/articles/ABC123": '<html>data-n-a-sg="sg" data-n-a-ts="123" data-n-a-id="ABC123"></html>' });
+  const resolved = await resolveGoogleNewsLink("https://news.google.com/rss/articles/ABC123", { fetchImpl });
+  assert.equal(resolved, "https://publisher.com/article/");
+});
+
+test("enrichNewsItems resolve link do Google News e adiciona imagem/resumo", async () => {
+  const fetchImpl = fakeFetch({
+    "https://news.google.com/rss/articles/ABC123": '<html>data-n-a-sg="sg" data-n-a-ts="123" data-n-a-id="ABC123"></html>',
+    "https://publisher.com/article/": '<html><title>T</title><meta property="og:image" content="https://pub.com/im.jpg"><meta name="description" content="resumo da notícia completa aqui."><p>conteudo extra com mais de sessenta caracteres.</p></html>'
+  });
+  const items = [{ id: "n1", title: "Título", url: "https://news.google.com/rss/articles/ABC123", summary: "" }];
+  const out = await enrichNewsItems(items, { fetchImpl, deadlineMs: 10000 });
+  assert.equal(out[0].url, "https://publisher.com/article/");
+  assert.equal(out[0].link, "https://publisher.com/article/");
+  assert.equal(out[0].image, "https://pub.com/im.jpg");
+  assert.ok(out[0].summary.includes("resumo da notícia"));
 });

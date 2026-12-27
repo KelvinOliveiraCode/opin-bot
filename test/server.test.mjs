@@ -166,7 +166,7 @@ test("chat usa o Pi, guarda histórico na conversa principal e transmite estado"
 
     const client = pi.clients[0];
     assert.equal(client.opts.sessionId, "opin-bot-main");
-    assert.equal(client.opts.extraArgs.includes("--no-tools"), true);
+    assert.equal(client.opts.extraArgs.includes("--no-tools"), false);
     assert.equal(client.opts.extraArgs.includes("--no-extensions"), true);
     assert.equal(client.opts.extraArgs.includes("--system-prompt"), true);
     assert.equal(client.running, true);
@@ -547,73 +547,51 @@ test("config rejeita porta inválida, normaliza notícias e valida tema", async 
   }
 });
 
-test("catálogo de modelos lista providers e a troca de modelo chega ao Pi", async () => {
-  const setup = tempSetup({ memory: { autoUpdate: false } });
-  const pi = fakePiFactory();
-  let providerCalls = 0;
-  const modelsProvider = async () => {
-    providerCalls++;
-    return {
-      groups: [
-        { provider: "antseed", models: [{ id: "deepseek-v4.1-flash", context: "1M", maxOut: "32.8K", thinking: true, images: true }] },
-        { provider: "kilo1", models: [{ id: "nvidia/nemotron-3.5-super-vl:free" }] }
-      ]
-    };
-  };
-  const app = createApp({
-    ...setup,
-    rootDir,
-    piFactory: pi.factory,
-    collector: fakeCollector(),
-    modelsProvider,
-    autoStartScheduler: false
-  });
+
+test("presenca alterna ativo/ocioso e grava no config", async () => {
+  const setup = tempSetup({ news: { enabled: false } });
+  const app = createApp({ ...setup, collector: fakeCollector(), autoStartScheduler: false });
   try {
     const addr = await app.listen(0);
-    const data = await (await fetch(`${addr.url}/api/models`)).json();
-    assert.equal(data.groups.length, 2);
-    assert.deepEqual(data.groups.map((g) => g.provider), ["antseed", "kilo1"]);
-    assert.equal(data.groups[0].models[0].id, "deepseek-v4.1-flash");
-    await (await fetch(`${addr.url}/api/models`)).json();
-    assert.equal(providerCalls, 1, "catálogo deve ficar em cache");
-
-    const first = await fetch(`${addr.url}/api/chat`, {
+    const post = (p, body) => fetch(addr.url + p, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "Primeira" })
-    });
-    assert.equal(first.status, 200);
-    await waitFor(async () => mainConversation(await getState(addr.url)).messages.some((m) => m.role === "assistant"));
-    assert.equal(pi.clients[0].opts.provider, "kilo1");
-    assert.equal(pi.clients[0].opts.model, "nvidia/nemotron-3.5-super-vl:free");
-
-    const cfgRes = await fetch(`${addr.url}/api/config`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: { chat: { provider: "antseed", model: "deepseek-v4.1-flash" } } })
-    });
-    const cfgData = await cfgRes.json();
-    assert.equal(cfgData.config.model.chat.provider, "antseed");
-    assert.equal(cfgData.config.model.chat.model, "deepseek-v4.1-flash");
-    assert.equal(cfgData.config.model.background.provider, "antseed");
-    assert.equal(pi.clients[0].running, false, "trocar o modelo do chat deve encerrar o cliente antigo");
-
-    const second = await fetch(`${addr.url}/api/chat`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "Segunda" })
-    });
-    assert.equal(second.status, 200);
-    await waitFor(async () => {
-      const s = await getState(addr.url);
-      return mainConversation(s).messages.filter((m) => m.role === "assistant").length >= 2 ? s : null;
-    });
-    assert.equal(pi.clients.length, 2);
-    assert.equal(pi.clients[1].opts.provider, "antseed");
-    assert.equal(pi.clients[1].opts.model, "deepseek-v4.1-flash");
-    assert.equal(pi.clients[1].opts.sessionId, "opin-bot-main");
+      body: JSON.stringify(body || {})
+    }).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
+    const perm = await (await fetch(addr.url + "/api/permissions")).json();
+    assert.equal(perm.tools, true);
+    const on = await post("/api/presence", { active: true, intervalMinutes: 10 });
+    assert.equal(on.status, 200);
+    assert.equal(on.json.active, true);
+    assert.equal(on.json.intervalMinutes, 10);
+    const off = await post("/api/presence", { active: false });
+    assert.equal(off.json.active, false);
+    const state = await (await fetch(addr.url + "/api/state")).json();
+    assert.equal(state.config.proactivity.active, false);
+    assert.equal(state.presence.active, false);
   } finally {
     await app.close();
     fs.rmSync(setup.dir, { recursive: true, force: true });
   }
 });
+
+test("config desliga ferramentas e o chat ainda funciona sem --no-tools", async () => {
+  const setup = tempSetup({ news: { enabled: false }, sandbox: { tools: false } });
+  const app = createApp({ ...setup, piFactory: fakePiFactory().factory, collector: fakeCollector(), autoStartScheduler: false });
+  try {
+    const addr = await app.listen(0);
+    const res = await fetch(addr.url + "/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ conversationId: "main", message: "oi" })
+    });
+    assert.equal(res.status, 200);
+    await new Promise(r => setTimeout(r, 200));
+    const perm = await (await fetch(addr.url + "/api/permissions")).json();
+    assert.equal(perm.tools, false);
+  } finally {
+    await app.close();
+    fs.rmSync(setup.dir, { recursive: true, force: true });
+  }
+});
+

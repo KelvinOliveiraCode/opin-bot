@@ -329,6 +329,9 @@ function applyState(next) {
     applyTheme(mode, accent);
   }
 
+  var pt = byId("presence-toggle");
+  if (pt) pt.classList.toggle("presence-active", !!(state.presence && state.presence.active));
+
   render();
 }
 
@@ -391,6 +394,12 @@ function renderStatus() {
   } else {
     chip.textContent = "Modelo";
     chip.title = "Trocar modelo";
+  }
+
+  var pt = byId("presence-toggle");
+  if (pt) {
+    pt.classList.toggle("presence-active", !!(state.presence && state.presence.active));
+    pt.title = (state.presence && state.presence.active) ? "Modo ativo (" + (state.presence.intervalMinutes || 30) + " min)" : "Ativar modo ativo";
   }
 }
 
@@ -1009,6 +1018,16 @@ function renderNews() {
   });
   items.forEach(function (item) {
     var li = el("li", "news-item");
+    if (item.image && /^https?:\/\//i.test(item.image)) {
+      var img = document.createElement("img");
+      img.className = "news-image";
+      img.loading = "lazy";
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
+      img.src = item.image;
+      li.appendChild(img);
+    }
     var a = el("a", null, item.title || "(sem título)");
     a.href = /^https?:\/\//i.test(item.url || "") ? item.url : "#";
     a.target = "_blank";
@@ -1356,9 +1375,14 @@ function renderConfig() {
   setVal("quiet-start", quiet[0] || "23:00");
   setVal("quiet-end", quiet[1] || "07:00");
   setVal("proactivity-cap", pro.dailyCap == null ? 5 : pro.dailyCap);
+  var proActive = byId("proactivity-active");
+  if (proActive && document.activeElement !== proActive) proActive.checked = pro.active === true;
+  setVal("proactivity-interval", pro.intervalMinutes == null ? 30 : pro.intervalMinutes);
 
   var sandbox = cfg.sandbox || {};
   var research = byId("sandbox-research");
+  var toolsBox = byId("sandbox-tools");
+  if (toolsBox && document.activeElement !== toolsBox) toolsBox.checked = sandbox.tools !== false;
   if (research && document.activeElement !== research) research.checked = sandbox.researchEnabled !== false;
   setVal("sandbox-maxbytes", sandbox.maxFetchBytes || 200000);
   setVal("sandbox-timeout", sandbox.timeoutMs || 8000);
@@ -2483,7 +2507,9 @@ function setup() {
       proactivity: {
         level: val("proactivity-level"),
         quietHours: [val("quiet-start"), val("quiet-end")],
-        dailyCap: cap
+        dailyCap: cap,
+        active: byId("proactivity-active").checked,
+        intervalMinutes: Math.min(1440, Math.max(1, Number(val("proactivity-interval")) || 30))
       }
     })
       .then(function () {
@@ -2536,6 +2562,7 @@ function setup() {
     var fb = byId("sandbox-feedback");
     postJSON("/api/config", {
       sandbox: {
+        tools: byId("sandbox-tools").checked,
         researchEnabled: byId("sandbox-research").checked,
         maxFetchBytes: Number(val("sandbox-maxbytes")) || 200000,
         timeoutMs: Number(val("sandbox-timeout")) || 8000

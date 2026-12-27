@@ -126,7 +126,7 @@ test("aprovações: pendente, aprovação com regra permanente, autoaprovação 
     const audit = await (await fetch(`${addr.url}/api/audit`)).json();
     assert.ok(audit.audit.length >= 3);
     const permissions = await (await fetch(`${addr.url}/api/permissions`)).json();
-    assert.equal(permissions.tools, false);
+    assert.equal(permissions.tools, true);
     assert.equal(permissions.browser, false);
     assert.equal(permissions.allowPrivateHosts, false);
     assert.equal(permissions.sandbox.researchEnabled, true);

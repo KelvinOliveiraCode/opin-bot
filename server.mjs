@@ -41,16 +41,21 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8"
 };
 
-export function buildPersona(cfg = {}) {
+export function buildPersona(cfg = {}, options = {}) {
   const p = cfg.persona || {};
   const name = String(p.name || "OPIN BOT").trim() || "OPIN BOT";
   const language = String(p.language || "português do Brasil").trim() || "português do Brasil";
   const tone = String(p.tone || "direto, útil e sem enrolação").trim() || "direto, útil e sem enrolação";
+  const tools = options.tools === true;
   const parts = [
     `Você é o ${name}, o assistente pessoal do usuário neste computador.`,
     `Responda em ${language}, ${tone}.`,
-    "Você conversa com o usuário pelo chat do OPIN BOT. Neste chat você não executa comandos, não edita arquivos e não navega; apenas responde, orienta e ajuda a pensar.",
-    "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
+    tools
+      ? "Você roda no PC do usuário como agente nativo: pode ler, criar, editar e apagar arquivos e executar comandos quando a tarefa pedir."
+      : "Você conversa com o usuário pelo chat do OPIN BOT. Neste chat você não executa comandos, não edita arquivos e não navega; apenas responde, orienta e ajuda a pensar.",
+    tools
+      ? "Só diga que leu, alterou ou executou algo depois de realmente usar a ferramenta; se falhar, relate o erro."
+      : "Nunca diga que editou arquivos, executou comandos ou acessou o computador.",
     "Nunca use hífen, travessão, emoji ou linhas decorativas nas respostas.",
     "Se faltar informação essencial, faça uma pergunta curta em vez de inventar."
   ];
@@ -205,11 +210,17 @@ export function createApp(options = {}) {
 
   const bot = { status: "ocioso", activity: "" };
   const sseClients = new Set();
+  let lastPresenceAt = Date.now();
 
   function snapshot() {
     return {
       now: new Date().toISOString(),
       bot: { name: cfg.persona?.name || "OPIN BOT", ...bot },
+      presence: {
+        active: cfg.proactivity.active === true,
+        intervalMinutes: cfg.proactivity.intervalMinutes,
+        lastCheckinAt: new Date(lastPresenceAt).toISOString()
+      },
       config: cfg,
       memory: store.readMemory(),
       conversations: store.listConversations(),
@@ -324,7 +335,8 @@ export function createApp(options = {}) {
 
   async function getPi(conversationId, target, { expertId = "" } = {}) {
     const modelKey = `${target.provider}/${target.model}`;
-    const systemPrompt = buildPersona(cfg) + expertSuffix(expertId);
+    const toolsEnabled = cfg.sandbox?.tools !== false;
+    const systemPrompt = buildPersona(cfg, { tools: toolsEnabled }) + expertSuffix(expertId);
     const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
     if (
       pi &&
@@ -350,7 +362,9 @@ export function createApp(options = {}) {
       model: target.model,
       sessionId,
       ephemeral: false,
-      extraArgs: ["--system-prompt", systemPrompt, "--no-tools", "--no-extensions"],
+      extraArgs: toolsEnabled
+        ? ["--system-prompt", systemPrompt, "--no-extensions"]
+        : ["--system-prompt", systemPrompt, "--no-tools", "--no-extensions"],
       timeoutMs: 180000
     });
     if (typeof client.start === "function") await client.start();
@@ -879,6 +893,55 @@ export function createApp(options = {}) {
     }
   }
 
+  function buildCheckinLines() {
+    const lines = [];
+    const reminders = store.state.reminders.filter((r) => !r.done);
+    if (reminders.length) {
+      lines.push(`Lembretes pendentes (${reminders.length}):`);
+      reminders.slice(0, 3).forEach((r) => lines.push(r.text));
+    }
+    const openTasks = store.state.tasks.filter((t) => !t.done);
+    if (openTasks.length) {
+      lines.push(`Tarefas abertas (${openTasks.length}):`);
+      openTasks.slice(0, 3).forEach((t) => lines.push(t.text));
+    }
+    const activeGoals = store.state.goals.filter((g) => g.status === "ativa");
+    if (activeGoals.length) {
+      lines.push(`Metas ativas (${activeGoals.length}):`);
+      activeGoals.slice(0, 3).forEach((g) => lines.push(`${g.title} (${g.progress || 0}%)`));
+    }
+    const news = store.state.news;
+    if (news.items?.length) {
+      lines.push(`Notícias recentes (${news.items.length}):`);
+      news.items.slice(0, 2).forEach((item) => {
+        lines.push(item.title + (item.source ? ` (${item.source})` : ""));
+      });
+    }
+    const pendingApprovals = store.state.approvals.filter((a) => a.status === "pendente");
+    if (pendingApprovals.length) lines.push(`Aprovações pendentes: ${pendingApprovals.length}.`);
+    if (!lines.length) lines.push("Nada pendente agora. Tudo em dia.");
+    return lines;
+  }
+
+  async function runPresenceCheck({ reason = "agenda", now = new Date(), checkQuiet = true } = {}) {
+    try {
+      if (checkQuiet && inQuietHours(now, cfg.proactivity.quietHours)) {
+        return { delivered: false, skipped: "quiet" };
+      }
+      const lines = buildCheckinLines();
+      const title = `Atualização das ${localTimeKey(now)}`;
+      const entry = store.addMessage("main", "assistant", `${title}:`, { card: { title, lines } });
+      logActivity("presence", `Check-in entregue (${reason})`);
+      lastPresenceAt = Date.now();
+      broadcastState();
+      return { delivered: true, lines, messageId: entry?.id || "" };
+    } catch (err) {
+      logActivity("presence_error", "Falha no check-in: " + String(err?.message || err).slice(0, 120));
+      broadcastState();
+      return { delivered: false, skipped: "error", error: String(err?.message || err) };
+    }
+  }
+
   // ---------- rotinas ----------
 
   function routineContext() {
@@ -1220,6 +1283,13 @@ export function createApp(options = {}) {
     }
 
     maybeRunGoalCycle(now);
+
+    if (cfg.proactivity.active === true && !refreshingNews) {
+      const interval = Math.max(1, Number(cfg.proactivity.intervalMinutes) || 30) * 60000;
+      if (now.getTime() - lastPresenceAt >= interval) {
+        await runPresenceCheck({ reason: "agenda", now });
+      }
+    }
   }
 
   function startScheduler() {
@@ -1412,12 +1482,13 @@ export function createApp(options = {}) {
     }
 
     if (method === "GET" && pathname === "/api/permissions") {
+      const caps = sandboxCapabilities(cfg.sandbox);
       return sendJson(res, 200, {
         sandbox: effectiveSandbox(cfg.sandbox),
-        tools: false,
-        browser: false,
-        fileWrite: "memory-only",
-        allowPrivateHosts: false,
+        tools: caps.tools.enabled,
+        browser: caps.browser.enabled,
+        fileWrite: caps.fileWrite.mode,
+        allowPrivateHosts: caps.allowPrivateHosts,
         remote: { enabled: cfg.remote.enabled }
       });
     }
@@ -1934,6 +2005,20 @@ export function createApp(options = {}) {
 
     if (method === "GET" && pathname === "/api/config") return sendJson(res, 200, cfg);
 
+    if (method === "POST" && pathname === "/api/presence") {
+      const body = await readBody(req);
+      if (body.active !== undefined) cfg.proactivity.active = body.active === true;
+      if (body.intervalMinutes !== undefined) {
+        const n = Math.trunc(Number(body.intervalMinutes));
+        cfg.proactivity.intervalMinutes = Number.isFinite(n) ? Math.min(1440, Math.max(1, n)) : cfg.proactivity.intervalMinutes;
+      }
+      cfg = saveConfig(configPath, cfg);
+      if (cfg.proactivity.active === true) lastPresenceAt = Date.now();
+      logActivity("presence", `Modo ${cfg.proactivity.active ? "ativo" : "ocioso"}${cfg.proactivity.active ? `, intervalo de ${cfg.proactivity.intervalMinutes} min` : ""}`);
+      broadcastState();
+      return sendJson(res, 200, { ok: true, active: cfg.proactivity.active, intervalMinutes: cfg.proactivity.intervalMinutes });
+    }
+
     return sendJson(res, 404, { error: "rota não encontrada" });
   }
 
@@ -1975,6 +2060,7 @@ export function createApp(options = {}) {
     tickScheduler,
     refreshNews,
     runBrief,
+    runPresenceCheck,
     enqueueChat,
     enqueueResearch,
     enqueueRoutine,
