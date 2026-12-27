@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { acquireProfileFence, releaseProfileFence } from "../lib/profile-fence.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = "127.0.0.1";
@@ -71,6 +72,16 @@ if (opts.help) {
   process.exit(0);
 }
 const profileName = /^[a-zA-Z0-9_-]{1,40}$/.test(opts.profile) ? opts.profile : configuredProfile();
+
+// Cerca de geração (fencing): só uma instância do relay usa o perfil por vez.
+// Uma instância antiga não sobrescreve o estado de uma mais nova.
+const fenceProfileDir = path.join(ROOT, "data", "browser-profile", profileName);
+const profileFence = acquireProfileFence(fenceProfileDir);
+if (!profileFence.ok) {
+  const holderPid = profileFence.holder && profileFence.holder.pid;
+  console.error(`[browser-relay] o perfil "${profileName}" já está em uso por outra instância (pid ${holderPid}). Encerre a outra antes de iniciar.`);
+  process.exit(1);
+}
 
 function relayError(message, status = 400) {
   const err = new Error(message);
@@ -768,6 +779,7 @@ function shutdown() {
   if (closing) return;
   closing = true;
   stopBrowser();
+  releaseProfileFence(fenceProfileDir, profileFence.generation);
   try {
     server.close(() => process.exit(0));
   } catch {

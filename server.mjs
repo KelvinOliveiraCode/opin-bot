@@ -33,6 +33,7 @@ import {
   remainingBudget
 } from "./lib/router.mjs";
 import { buildGoalPrompt, goalProgressPatch, parseNextAction, shouldAttempt } from "./lib/goals.mjs";
+import { shouldRunFileWatch, markFileWatchRun, seedFileWatch } from "./lib/routine-triggers.mjs";
 import { createBrowserRelay } from "./lib/browser.mjs";
 import { actionPolicy, normalizeAction } from "./lib/actions.mjs";
 import { piToolsArg, providerDescriptor, registerProvider } from "./lib/connectors.mjs";
@@ -319,6 +320,9 @@ async function readBody(req, maxBytes = 1024 * 1024) {
 }
 
 const APPROVAL_KINDS = ["site.add", "reminder.add", "task.add", "browser.open", "browser.submit", "file.write"];
+// No modo auto só estas categorias de baixo risco executam sem perguntar;
+// navegador e escrita em disco continuam exigindo aprovação.
+const LOW_RISK_APPROVAL_KINDS = new Set(["site.add", "reminder.add", "task.add"]);
 
 export function createApp(options = {}) {
   const rootDir = options.rootDir || __dirname;
@@ -1312,6 +1316,28 @@ export function createApp(options = {}) {
       broadcastState();
       return { approval, executed };
     }
+    // Modo auto (fora do away): categorias de baixo risco executam sem perguntar.
+    // Regras permanentes acima têm precedência; o padrão "ask" não muda nada.
+    if (cfg.approval.mode === "auto" && cfg.approval.away !== true && LOW_RISK_APPROVAL_KINDS.has(kind)) {
+      let executed = false;
+      try {
+        await executeApprovalAction(kind, payload);
+        executed = true;
+      } catch {
+        executed = false;
+      }
+      const approval = store.addApproval({
+        kind,
+        label,
+        payload,
+        status: executed ? "auto_aprovada" : "auto_negada",
+        note: executed ? "Modo auto aprovou" : "Modo auto tentou executar e falhou"
+      });
+      store.addAudit("auto", executed ? "ação aprovada no modo auto" : "ação do modo auto falhou", target, kind);
+      logActivity("approval", `Ação ${kind} ${executed ? "executada" : "falhou"} no modo auto: ${target}`.slice(0, 140));
+      broadcastState();
+      return { approval, executed };
+    }
     const approval = store.addApproval({ kind, label, payload, status: "pendente" });
     logActivity("approval", `Aprovação pendente: ${kind} ${target}`.slice(0, 140));
     notify({ kind: "approval", title: "Ação aguardando aprovação", text: `${label || kind}: ${target}`.slice(0, 300), link: "aprovacoes" });
@@ -1736,10 +1762,14 @@ export function createApp(options = {}) {
         artifactId: artifact.id
       });
       logActivity("orchestrator", `Orquestrou ${list.length} especialista${list.length === 1 ? "" : "s"}`);
+      // Subagente não bloqueante: a resposta chega sozinha na conversa, então
+      // avisamos para o usuário não precisar ficar olhando a tela.
+      notify({ kind: "orchestrator", title: "Orquestração concluída", text: "A resposta dos especialistas está pronta na conversa.", link: "conversa" });
     } catch (err) {
       const detail = String(err?.message || err).slice(0, 300);
       logActivity("orchestrator_error", `Falha na orquestração: ${detail}`);
       store.addMessage(conversationId, "assistant", "Não consegui concluir a orquestração agora.");
+      notify({ kind: "orchestrator_error", title: "Orquestração falhou", text: detail, link: "conversa" });
     } finally {
       setBot("ocioso", "");
       broadcastState();
@@ -1869,6 +1899,20 @@ export function createApp(options = {}) {
     const timeKey = localTimeKey(now);
     const dayOfWeek = now.getDay();
 
+    // Aprovações pendentes expiram quando o usuário está ausente: modo away força
+    // a expiração; fora dele só expira se a ausência real superar o teto.
+    {
+      const maxAgeMs = cfg.approval.unattendedExpireMs;
+      const idleMs = now.getTime() - lastPresenceAt;
+      const away = cfg.approval.away === true;
+      const effectiveIdle = away ? Math.max(idleMs, maxAgeMs + 1) : idleMs;
+      const expired = store.expireStaleApprovals(maxAgeMs, { idleMs: effectiveIdle });
+      if (expired > 0) {
+        logActivity("approval", `${expired} aprovação(ões) expiraram sem supervisão`);
+        broadcastState();
+      }
+    }
+
     const newsTimes = Array.isArray(cfg.news.times) && cfg.news.times.length ? cfg.news.times : [cfg.news.at];
     const newsSlot = `${dateKey}|${timeKey}`;
     if (cfg.news.enabled && newsTimes.includes(timeKey) && !store.newsSlotRan(newsSlot)) {
@@ -1884,10 +1928,29 @@ export function createApp(options = {}) {
     }
 
     for (const routine of store.state.routines) {
+      // Rotina com gatilho (change-watch ou webhook) não roda por horário.
+      if (routine.trigger) continue;
       if (!routine.enabled || routine.at !== timeKey || routine.lastRunDate === dateKey) continue;
       if (routine.days.length && !routine.days.includes(dayOfWeek)) continue;
       store.markRoutineRun(routine.id, dateKey);
       await enqueueRoutine(routine, { reason: "agenda" });
+    }
+
+    // Change-watch: roda a rotina quando o arquivo observado muda e já passou o
+    // intervalo mínimo. Na primeira observação só estabelece a base, sem disparar.
+    for (const routine of store.state.routines) {
+      if (!routine.enabled || !routine.trigger || routine.trigger.type !== "change") continue;
+      if (routine.lastWatchFingerprint === undefined) {
+        seedFileWatch(routine, now);
+        store.noteRoutineWatch(routine.id, routine.lastWatchFingerprint, null);
+        continue;
+      }
+      if (shouldRunFileWatch(routine, now)) {
+        markFileWatchRun(routine, now);
+        store.noteRoutineWatch(routine.id, routine.lastWatchFingerprint, routine.lastWatchRunAt);
+        logActivity("routine", `Change-watch disparou a rotina "${routine.title}"`);
+        await enqueueRoutine(routine, { reason: "change" });
+      }
     }
 
     for (const reminder of store.state.reminders) {
@@ -2576,7 +2639,8 @@ export function createApp(options = {}) {
         instruction: typeof body.instruction === "string" ? body.instruction : "",
         at: typeof body.at === "string" ? body.at : "09:00",
         days: Array.isArray(body.days) ? body.days : [],
-        enabled: body.enabled !== false
+        enabled: body.enabled !== false,
+        trigger: body.trigger
       });
       if (!routine) return sendJson(res, 400, { error: "título obrigatório" });
       logActivity("routine", `Nova rotina: ${routine.title}`);
@@ -2592,7 +2656,8 @@ export function createApp(options = {}) {
         instruction: body.instruction,
         at: body.at,
         days: body.days,
-        enabled: body.enabled
+        enabled: body.enabled,
+        trigger: body.trigger
       });
       if (!routine) return sendJson(res, 404, { error: "rotina não encontrada" });
       broadcastState();
@@ -2611,6 +2676,26 @@ export function createApp(options = {}) {
       broadcastState();
       sendJson(res, 202, { accepted: true });
       enqueueRoutine(routine, { reason: "manual" });
+      return;
+    }
+
+    // Gatilho webhook: dispara uma rotina de gatilho externo, com segredo opcional.
+    m = /^\/api\/webhooks\/([^/]+)$/.exec(pathname);
+    if (m && method === "POST") {
+      const routine = store.state.routines.find((item) => item.id === m[1]);
+      if (!routine || !routine.trigger || routine.trigger.type !== "webhook") {
+        return sendJson(res, 404, { error: "webhook não encontrado" });
+      }
+      const secret = routine.trigger.secret;
+      if (secret) {
+        const reqUrl = new URL(req.url, "http://127.0.0.1");
+        const provided = reqUrl.searchParams.get("secret") || req.headers["x-webhook-secret"] || "";
+        if (provided !== secret) return sendJson(res, 403, { error: "segredo do webhook inválido" });
+      }
+      logActivity("routine", `Webhook disparou a rotina "${routine.title}"`);
+      broadcastState();
+      sendJson(res, 202, { accepted: true });
+      enqueueRoutine(routine, { reason: "webhook" });
       return;
     }
 
