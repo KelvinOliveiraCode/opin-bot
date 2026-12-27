@@ -7,7 +7,6 @@
 OPIN BOT is a local AI agent with its own web interface: Pi Coding Agent is the reasoning engine and OPIN BOT is the body around it. It chats, runs native tools on your computer, keeps memory in plain files you can open and edit, researches the web, fetches news, creates routines, goals and artifacts, and even reconfigures itself through chat. No npm, no frontend build, no database: just Node 22 and Pi.
 
 Code: https://github.com/KelvinOliveiraCode/opin-bot  
-Current state, decisions and open work: `HANDOFF.md` (in Portuguese).
 
 ## Why OPIN BOT is different
 
@@ -218,7 +217,6 @@ The full suite is `node --test`, 142 tests when the provider is available.
 │   ├── start-hidden.vbs
 │   └── watchdog.ps1
 ├── test/                node:test suites
-├── HANDOFF.md           state for the next session
 └── package.json
 ~~~
 
