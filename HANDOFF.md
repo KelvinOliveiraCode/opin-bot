@@ -8,7 +8,7 @@ Estado em 27 de dezembro de 2026, para continuar o desenvolvimento em outra sess
 2. Cópia instalada em uso: `C:\Users\Kelvin\Desktop\OPIN BOT`
 3. Repositório remoto: https://github.com/KelvinOliveiraCode/opin-bot
 4. Branch: `main`
-5. Últimos commits: `54dd099` (documenta o estado), `ffa6be9` (falha ao curar notícia), `6c66322` (15 melhorias e nova interface)
+5. Últimos commits: `4746924` (notícias com imagem e resumo, provedores, anexos, notificações, effort e temas), `ce6ae4c` (READMEs sem limites conhecidos), `1040ada` (enriquecimento de página, modo ativo/ocioso e ferramentas no chat)
 6. Servidor em uso: `node server.mjs` na cópia do Desktop, porta `4780`, escutando em `127.0.0.1`
 7. Memória do bot: `C:\Users\Kelvin\.pi\agent\memory.md` e `memorytemp.md`, fora do repositório e compartilhada entre o repositório e a cópia do Desktop
 8. Dossiê local do perfil: `C:\Users\Kelvin\opin-bot\data\perfil-kelvin.md`, fora do Git
