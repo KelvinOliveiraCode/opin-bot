@@ -39,10 +39,11 @@ const TAKEOVER_MIN_INTERVAL_MS = 2000;
 
 function parseArgs(argv) {
   const out = {
-    port: Number(process.env.OPIN_RELAY_PORT) || 19988,
+    port: Number(process.env.OPIN_RELAY_PORT) || 19989,
     visible: process.env.OPIN_RELAY_VISIBLE === "1",
     profile: process.env.OPIN_RELAY_PROFILE || "",
     attach: process.env.OPIN_RELAY_ATTACH || "",
+    group: process.env.OPIN_RELAY_GROUP === "1",
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -51,9 +52,10 @@ function parseArgs(argv) {
     else if (arg === "--visible") out.visible = true;
     else if (arg === "--profile") out.profile = argv[++i] || "";
     else if (arg === "--attach") out.attach = argv[++i] || "";
+    else if (arg === "--browse-group") out.group = true;
     else if (arg === "--help" || arg === "-h") out.help = true;
   }
-  if (!Number.isInteger(out.port) || out.port < 1 || out.port > 65535) out.port = 19988;
+  if (!Number.isInteger(out.port) || out.port < 1 || out.port > 65535) out.port = 19989;
   return out;
 }
 
@@ -140,23 +142,24 @@ let launchVisible = false;
 // instância dele e não lança outra. botWindowId guarda a janela do bot.
 let attachUrl = String(opts.attach || "").trim() || configuredAttach();
 let attached = false;
+let browseGroup = opts.group === true;
 const takeover = { on: false, reason: "", since: 0 };
 let takeoverTabId = "";
 
-// Aba de instruções da janela do OPIN BOT. Grupos de abas nativos não são
-// scriptáveis via CDP sem extensão; a janela dedicada (perfil próprio) é o
-// espaço do bot, e esta aba mostra como assumir e devolver o controle.
-const INSTRUCTIONS_URL =
-  "data:text/html;charset=utf-8," +
-  encodeURIComponent(
-    "<!doctype html><meta charset=utf-8><title>OPIN BOT · navegador</title>" +
-      "<style>body{font:16px/1.5 system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}" +
-      "main{max-width:560px;padding:32px}h1{font-size:20px}p{margin:12px 0}</style>" +
-      "<main><h1>OPIN BOT</h1>" +
-      "<p>Esta janela é do OPIN BOT. Você está no controle.</p>" +
-      "<p>Faça o login ou o captcha nas outras abas. Quando terminar, volte ao OPIN BOT e clique em Já fiz, liberar.</p>" +
-      "<p>O bot não age no navegador enquanto você controla.</p></main>"
-  );
+// Aba de instruções do OPIN BOT. Servida em HTTP para poder entrar no grupo
+// de abas da extensão browse; o data: não é agrupável.
+const HANDOFF_HTML =
+  "<!doctype html><meta charset=utf-8><title>OPIN BOT · navegador</title>" +
+  "<style>body{font:16px/1.5 system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}" +
+  "main{max-width:560px;padding:32px}h1{font-size:20px}p{margin:12px 0}</style>" +
+  "<main><h1>OPIN BOT</h1>" +
+  "<p>Esta janela é do OPIN BOT. Você está no controle.</p>" +
+  "<p>Faça o login ou o captcha nas outras abas. Quando terminar, volte ao OPIN BOT e clique em Já fiz, liberar.</p>" +
+  "<p>O bot não age no navegador enquanto você controla.</p></main>";
+
+function instructionsUrl() {
+  return "http://127.0.0.1:" + opts.port + "/handoff";
+}
 
 function takeoverDisable() {
   takeover.on = false;
@@ -175,7 +178,8 @@ async function takeoverCaptureTabs() {
           typeof entry.url === "string" &&
           entry.url &&
           entry.url !== "about:blank" &&
-          !entry.url.startsWith("data:"),
+          !entry.url.startsWith("data:") &&
+          entry.url !== instructionsUrl(),
       )
       .map((entry) => entry.url);
   } catch {
@@ -590,8 +594,49 @@ async function waitForReady(tabId) {
   throw relayError("A página não terminou de carregar" + (lastError ? ": " + lastError : ""), 504);
 }
 
+// Abre a aba pelo CLI do browse, para a extensão agrupar as abas do agente na
+// janela atual. Devolve o id do alvo novo, ou "" para o fallback por CDP.
+async function browseNavigate(url) {
+  let before;
+  try {
+    before = new Set((await listTargets()).map((entry) => entry.id));
+  } catch {
+    return "";
+  }
+  let failed = false;
+  let child;
+  try {
+    child = spawn("browse.exe", ["navigate", String(url)], { stdio: "ignore", windowsHide: true });
+  } catch {
+    return "";
+  }
+  child.on("error", () => {
+    failed = true;
+  });
+  child.on("exit", (code) => {
+    if (code !== 0) failed = true;
+  });
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    await sleep(400);
+    if (failed) return "";
+    try {
+      const targets = await listTargets();
+      const fresh = targets.find((entry) => entry.id && !before.has(entry.id));
+      if (fresh) return fresh.id;
+    } catch {
+      // sem lista: tenta de novo até o prazo.
+    }
+  }
+  return "";
+}
+
 async function openUrl(url) {
   const port = await ensureBrowser();
+  if (attached && browseGroup) {
+    const viaBrowse = await browseNavigate(url);
+    if (viaBrowse) return viaBrowse;
+  }
   const version = await fetchJson(`http://${HOST}:${port}/json/version`, 5000);
   const browserWsUrl = version && version.webSocketDebuggerUrl;
   if (typeof browserWsUrl !== "string" || browserWsUrl === "") {
@@ -640,7 +685,7 @@ async function ensureInstructionsTab() {
         return takeoverTabId;
       }
     }
-    takeoverTabId = await openUrl(INSTRUCTIONS_URL);
+    takeoverTabId = await openUrl(instructionsUrl());
     await activateTarget(takeoverTabId);
     return takeoverTabId;
   } catch {
@@ -801,6 +846,13 @@ const server = http.createServer(async (req, res) => {
     if (route === "/health") {
       if (req.method !== "GET") return sendJson(res, 405, { error: "Método não permitido" });
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (route === "/handoff") {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "Método não permitido" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(HANDOFF_HTML);
+      return;
     }
 
     if (route === "/tabs") {

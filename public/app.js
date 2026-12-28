@@ -2826,6 +2826,8 @@ function renderConfig() {
   setVal("sandbox-timeout", sandbox.timeoutMs || 8000);
   var browserCfg = cfg.browser || {};
   setVal("browser-attach", browserCfg.attachUrl || "");
+  var groupBox = byId("browser-group");
+  if (groupBox && document.activeElement !== groupBox) groupBox.checked = browserCfg.groupTabs === true;
   var policyCfg = (cfg.approval && cfg.approval.policy) || {};
   setVal("policy-connectors", policyCfg.connectors === "always" ? "always" : "some");
   setVal("policy-web", policyCfg.web === "always" ? "always" : "some");
@@ -5074,7 +5076,10 @@ function setup() {
         maxFetchBytes: Number(val("sandbox-maxbytes")) || 200000,
         timeoutMs: Number(val("sandbox-timeout")) || 8000
       },
-      browser: { attachUrl: val("browser-attach").trim() },
+      browser: {
+        attachUrl: val("browser-attach").trim(),
+        groupTabs: byId("browser-group") ? byId("browser-group").checked : false
+      },
       approval: { policy: { connectors: val("policy-connectors") || "some", web: val("policy-web") || "some" } }
     })
       .then(function () {

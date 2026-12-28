@@ -1277,6 +1277,7 @@ export function createApp(options = {}) {
       const relayArgs = [relayPath, "--port", String(port)];
       const attach = typeof cfg.browser?.attachUrl === "string" ? cfg.browser.attachUrl.trim() : "";
       if (attach) relayArgs.push("--attach", attach);
+      if (cfg.browser?.groupTabs === true) relayArgs.push("--browse-group");
       const child = spawn(process.execPath, relayArgs, {
         cwd: rootDir,
         detached: true,
