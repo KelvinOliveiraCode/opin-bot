@@ -1268,13 +1268,13 @@ export function createApp(options = {}) {
 
   function getBrowserRelay() {
     const b = cfg.browser || {};
-    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988";
+    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19989";
     return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 15000 });
   }
 
   function getTakeoverRelay() {
     const b = cfg.browser || {};
-    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988";
+    const relayUrl = typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19989";
     return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 90000 });
   }
 
@@ -1282,7 +1282,7 @@ export function createApp(options = {}) {
   // exigir que o usuário rode comando. Spawn oculto e detached, espera /health.
   async function ensureRelayUp() {
     const b = cfg.browser || {};
-    const relayUrl = (typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988").replace(/\/+$/, "");
+    const relayUrl = (typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19989").replace(/\/+$/, "");
     const probe = async () => {
       try {
         const res = await fetch(relayUrl + "/health", { signal: AbortSignal.timeout(2000) });
@@ -1294,7 +1294,7 @@ export function createApp(options = {}) {
     if (await probe()) return true;
     const relayPath = path.join(rootDir, "scripts", "browser-relay.mjs");
     if (!fs.existsSync(relayPath)) return false;
-    let port = 19988;
+    let port = 19989;
     try {
       const parsed = new URL(relayUrl);
       if (parsed.port) port = Number(parsed.port);
@@ -2750,7 +2750,7 @@ export function createApp(options = {}) {
         const lines = ["O bot não age no navegador até você liberar."];
         if (attachDown) {
           lines.push("O seu navegador não respondeu em " + attachCfg + "; abri a janela própria do bot.");
-          lines.push("Feche e reabra o Helium pelo atalho para o bot usar o seu navegador.");
+          lines.push("Feche e reabra o seu navegador pelo atalho para o bot usar a sua instância.");
         } else {
           lines.push("A janela é do OPIN BOT: assuma e devolva no aviso do topo.");
         }

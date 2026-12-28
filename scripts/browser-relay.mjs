@@ -4,7 +4,7 @@
 // o contrato HTTP que lib/browser.mjs consome. Sem dependências npm: fala CDP pelo
 // WebSocket global do Node 22+.
 //
-// Uso: node scripts/browser-relay.mjs [--port 19988] [--visible] [--profile main]
+// Uso: node scripts/browser-relay.mjs [--port 19989] [--visible] [--profile main]
 // Env: OPIN_RELAY_PORT, OPIN_RELAY_VISIBLE=1, OPIN_RELAY_PROFILE, OPIN_BROWSER_EXE
 //
 // O navegador só é aberto na primeira ação que precisa dele (/open, /read, /click,
@@ -86,7 +86,7 @@ function configuredAttach() {
 
 const opts = parseArgs(process.argv.slice(2));
 if (opts.help) {
-  console.log("Uso: node scripts/browser-relay.mjs [--port 19988] [--visible] [--profile main]");
+  console.log("Uso: node scripts/browser-relay.mjs [--port 19989] [--visible] [--profile main]");
   process.exit(0);
 }
 const profileName = /^[a-zA-Z0-9_-]{1,40}$/.test(opts.profile) ? opts.profile : configuredProfile();
@@ -222,7 +222,7 @@ async function launchBrowser(visible = launchVisible) {
   launchVisible = Boolean(visible);
   const exe = browserCandidates().find((candidate) => existsSync(candidate));
   if (!exe) {
-    throw relayError("Nenhum navegador Helium, Edge ou Chrome encontrado. Instale o Helium ou defina OPIN_BROWSER_EXE.", 503);
+    throw relayError("Nenhum navegador Chromium encontrado. Instale um navegador Chromium ou defina OPIN_BROWSER_EXE.", 503);
   }
 
   const profileDir = path.join(ROOT, "data", "browser-profile", profileName);

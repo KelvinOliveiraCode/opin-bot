@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { createBrowserRelay } from "../lib/browser.mjs";
 
-const RELAY = "http://127.0.0.1:19988";
+const RELAY = "http://127.0.0.1:19989";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
