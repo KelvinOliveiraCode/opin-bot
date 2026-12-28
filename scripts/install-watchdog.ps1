@@ -6,14 +6,19 @@ $ErrorActionPreference = "Stop"
 
 $taskName = "OPINBOT Watchdog"
 $watchdog = Join-Path $PSScriptRoot "watchdog.ps1"
+$wrapper = Join-Path $PSScriptRoot "watchdog-hidden.vbs"
 
 if (-not (Test-Path -LiteralPath $watchdog)) {
   throw "watchdog.ps1 nao encontrado em $watchdog"
 }
+if (-not (Test-Path -LiteralPath $wrapper)) {
+  throw "watchdog-hidden.vbs nao encontrado em $wrapper"
+}
 
+# wscript nao tem console, entao a tarefa nao pisca janela a cada 5 minutos.
 $action = New-ScheduledTaskAction `
-  -Execute "powershell.exe" `
-  -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$watchdog`""
+  -Execute "wscript.exe" `
+  -Argument "//B //NoLogo `"$wrapper`""
 
 $triggers = @(
   (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"),
@@ -31,6 +36,7 @@ $settings = New-ScheduledTaskSettingsSet `
   -DontStopIfGoingOnBatteries `
   -StartWhenAvailable `
   -MultipleInstances IgnoreNew `
+  -Hidden `
   -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
 try {
