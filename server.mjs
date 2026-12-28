@@ -38,6 +38,7 @@ import { shouldRunFileWatch, markFileWatchRun, seedFileWatch } from "./lib/routi
 import { readIdentityFile, writeIdentityFile, soulPath, soulContext, defaultSoulText } from "./lib/identity.mjs";
 import { mustAlwaysAsk, normalizePolicy, summarizePermissions } from "./lib/permissions-policy.mjs";
 import { summarizeUsage } from "./lib/usage-summary.mjs";
+import { addVaultEntry, listVault, removeVaultEntry } from "./lib/vault.mjs";
 import { createBrowserRelay } from "./lib/browser.mjs";
 import { actionPolicy, normalizeAction } from "./lib/actions.mjs";
 import { piToolsArg, providerDescriptor, registerProvider } from "./lib/connectors.mjs";
@@ -2579,6 +2580,49 @@ export function createApp(options = {}) {
 
     if (method === "GET" && pathname === "/api/audit") {
       return sendJson(res, 200, { audit: store.state.audit });
+    }
+
+    if (method === "GET" && pathname === "/api/export") {
+      // Exporta o estado sem segredos: o token remoto e o cofre ficam fora.
+      const exportData = {
+        exportedAt: new Date().toISOString(),
+        config: { ...cfg, remote: { ...cfg.remote, token: "" } },
+        state: store.state,
+        memory: store.readMemory(),
+        identity: {
+          soul: readIdentityFile(soulPath(store.memoryDir)),
+          memory: readIdentityFile(store.memoryMainPath)
+        }
+      };
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-disposition": 'attachment; filename="opin-bot-export.json"',
+        "cache-control": "no-store"
+      });
+      res.end(JSON.stringify(exportData, null, 2));
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/vault") {
+      return sendJson(res, 200, { entries: listVault(dataDir) });
+    }
+
+    if (method === "POST" && pathname === "/api/vault") {
+      const body = await readBody(req);
+      try {
+        const entry = addVaultEntry(dataDir, { name: body.name, user: body.user, secret: body.secret });
+        store.addAudit("usuário", "adicionou credencial ao cofre", entry.name, "vault");
+        return sendJson(res, 201, { entry });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: String(err.message || err) });
+      }
+    }
+
+    m = /^\/api\/vault\/([^/]+)$/.exec(pathname);
+    if (m && method === "DELETE") {
+      if (!removeVaultEntry(dataDir, m[1])) return sendJson(res, 404, { error: "credencial não encontrada" });
+      store.addAudit("usuário", "removeu credencial do cofre", m[1], "vault");
+      return sendJson(res, 200, { ok: true });
     }
 
     if (method === "GET" && pathname === "/api/permissions") {

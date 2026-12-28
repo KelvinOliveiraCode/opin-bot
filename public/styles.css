@@ -2615,3 +2615,8 @@ a.copy-btn { display: inline-flex; align-items: center; }
 .modal-card h3 { margin: 0 0 6px; }
 .modal-card textarea { width: 100%; min-height: 260px; margin: 10px 0 14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.5; }
 
+
+/* Cofre de credenciais */
+.vault-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.vault-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+

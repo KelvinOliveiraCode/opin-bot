@@ -500,6 +500,7 @@ function switchSettingsTab(name) {
   }
   if (name === "custo") renderCostForm();
   if (name === "provedores") loadProviders();
+  if (name === "seguranca") loadVault();
 }
 
 // ---------- estado ----------
@@ -1511,6 +1512,40 @@ function renderAgentIdentity() {
   fillAgentGradientCard(byId("agent-memory"), "MEMÓRIA", memPreview, (identity.memoryUpdatedAt || state.memoryUpdatedAt) || lastActivityTs("memory"), function () {
     switchView("memoria");
   });
+}
+
+function loadVault() {
+  var list = byId("vault-list");
+  if (!list) return;
+  api("/api/vault")
+    .then(function (out) {
+      list.textContent = "";
+      var entries = (out && out.entries) || [];
+      if (!entries.length) {
+        list.appendChild(el("li", "empty", "Nenhuma credencial guardada."));
+        return;
+      }
+      entries.forEach(function (entry) {
+        var li = el("li", "vault-item");
+        var col = el("div", "vault-col");
+        col.appendChild(el("strong", "", entry.name));
+        if (entry.user) col.appendChild(el("span", "hint", entry.user));
+        li.appendChild(col);
+        var del = el("button", "btn mini", "Remover");
+        del.type = "button";
+        del.addEventListener("click", function () {
+          postJSON("/api/vault/" + encodeURIComponent(entry.id), {}, "DELETE")
+            .then(function () { loadVault(); })
+            .catch(function () { setFeedback(byId("vault-feedback"), "Falha ao remover", true); });
+        });
+        li.appendChild(del);
+        list.appendChild(li);
+      });
+    })
+    .catch(function () {
+      list.textContent = "";
+      list.appendChild(el("li", "empty", "Falha ao carregar o cofre."));
+    });
 }
 
 function openSoulEditor() {
@@ -2805,6 +2840,15 @@ function renderConfig() {
       ", regras " + (state.rules || []).length +
       ", aprovações pendentes " + pendingApprovals + ".";
   }
+  var deviceInfo = byId("device-info");
+  if (deviceInfo && state) {
+    var srv = cfg.server || {};
+    var rem = cfg.remote || {};
+    deviceInfo.textContent =
+      "Servidor em " + (srv.host || "127.0.0.1") + ":" + (srv.port || 4780) +
+      ". Acesso remoto " + (rem.enabled ? "ligado, exige token." : "desligado; só esta máquina acessa.") +
+      " Este é o dispositivo atual.";
+  }
 
   var remote = cfg.remote || {};
   var remoteOn = byId("remote-enabled");
@@ -2838,7 +2882,21 @@ function renderCostForm() {
   var summary = byId("cost-summary");
   if (summary) {
     var capText = cap > 0 ? "US$ " + Number(usage.costUsd || 0).toFixed(4) + " de US$ " + cap.toFixed(2) : "US$ " + Number(usage.costUsd || 0).toFixed(4) + " (sem teto)";
-    summary.textContent = "Hoje: " + (usage.calls || 0) + " chamada(s), " + (usage.tokensIn || 0) + " tokens de entrada, " + (usage.tokensOut || 0) + " de saída, " + capText + ".";
+    var byProvider = {};
+    (state.usage || []).forEach(function (entry) {
+      if (!entry || !entry.provider) return;
+      var row = byProvider[entry.provider] || { calls: 0, cost: 0 };
+      row.calls += 1;
+      row.cost += Number(entry.costUsd) || 0;
+      byProvider[entry.provider] = row;
+    });
+    var providerText = Object.keys(byProvider)
+      .map(function (key) { return { name: key, calls: byProvider[key].calls, cost: byProvider[key].cost }; })
+      .sort(function (a, b) { return b.cost - a.cost || b.calls - a.calls; })
+      .slice(0, 4)
+      .map(function (row) { return row.name + " " + row.calls + " chamada(s) US$ " + row.cost.toFixed(4); })
+      .join("; ");
+    summary.textContent = "Hoje: " + (usage.calls || 0) + " chamada(s), " + (usage.tokensIn || 0) + " tokens de entrada, " + (usage.tokensOut || 0) + " de saída, " + capText + "." + (providerText ? " Por provedor: " + providerText + "." : "");
   }
   var list = byId("usage-list");
   if (list) {
@@ -5025,6 +5083,48 @@ function setup() {
       })
       .catch(function () { setFeedback(fb, "Falha ao salvar permissões", true); });
   });
+
+  // configurações: cofre de credenciais
+  var vaultForm = byId("vault-form");
+  if (vaultForm) {
+    vaultForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var fb = byId("vault-feedback");
+      postJSON("/api/vault", { name: val("vault-name"), user: val("vault-user"), secret: byId("vault-secret").value })
+        .then(function () {
+          setFeedback(fb, "Credencial guardada");
+          vaultForm.reset();
+          loadVault();
+        })
+        .catch(function (err) { setFeedback(fb, (err && err.message) || "Falha ao guardar", true); });
+    });
+  }
+
+  // configurações: exportar dados
+  var exportBtn = byId("export-btn");
+  if (exportBtn) {
+    exportBtn.addEventListener("click", function () {
+      var headers = {};
+      if (remoteToken) headers["X-OPIN-Token"] = remoteToken;
+      fetch("/api/export", { headers: headers })
+        .then(function (res) {
+          if (!res.ok) throw new Error("falha");
+          return res.blob();
+        })
+        .then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = "opin-bot-export.json";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+          setFeedback(byId("data-feedback"), "Exportado");
+        })
+        .catch(function () { setFeedback(byId("data-feedback"), "Falha ao exportar", true); });
+    });
+  }
 
   // configurações: acesso remoto
   function applyRemoteToken(token) {

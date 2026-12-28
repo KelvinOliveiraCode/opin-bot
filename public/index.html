@@ -592,6 +592,7 @@
           <button type="button" class="set-tab" data-set="remoto">Remoto</button>
           <button type="button" class="set-tab" data-set="especialistas">Especialistas</button>
           <button type="button" class="set-tab" data-set="custo">Custo</button>
+          <button type="button" class="set-tab" data-set="seguranca">Segurança</button>
         </aside>
         <div class="settings-body">
           <div class="set-panel active" id="set-geral">
@@ -1036,6 +1037,43 @@
             </form>
             <p class="hint" id="cost-summary"></p>
             <ul class="plain-list" id="usage-list"></ul>
+          </div>
+
+          <div class="set-panel" id="set-seguranca">
+            <h3>Armazenamento seguro</h3>
+            <div class="panel">
+              <p class="hint">Credenciais ficam cifradas com DPAPI do Windows, no escopo deste usuário. O cofre nunca devolve o segredo para a interface; a lista mostra só o nome e o usuário mascarado.</p>
+              <form id="vault-form">
+                <div class="field-row">
+                  <div class="field">
+                    <label for="vault-name">Nome</label>
+                    <input type="text" id="vault-name" maxlength="120" required>
+                  </div>
+                  <div class="field">
+                    <label for="vault-user">Usuário (opcional)</label>
+                    <input type="text" id="vault-user" maxlength="200" autocomplete="off">
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="vault-secret">Segredo</label>
+                  <input type="password" id="vault-secret" autocomplete="new-password" required>
+                </div>
+                <div class="row">
+                  <button type="submit" class="btn primary">Adicionar ao cofre</button>
+                  <span class="feedback" id="vault-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </form>
+              <ul class="plain-list" id="vault-list"></ul>
+            </div>
+            <h3>Dados e dispositivos</h3>
+            <div class="panel">
+              <p class="hint" id="device-info"></p>
+              <div class="row">
+                <button type="button" class="btn" id="export-btn">Exportar dados (JSON)</button>
+                <span class="feedback" id="data-feedback" role="status" aria-live="polite"></span>
+              </div>
+              <p class="hint">O JSON inclui estado, memória, identidade e config, sem o token remoto e sem o cofre. Guarde com cuidado.</p>
+            </div>
           </div>
         </div>
       </div>

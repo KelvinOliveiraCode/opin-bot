@@ -159,6 +159,7 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 28. Identidade e memória no estilo Muse: SOUL.md e MEMORY.md ficam na pasta de memória, com data de atualização, e entram no prompt. O SOUL é editável pelo painel Identidade, com o aviso de contar ao usuário quando mudar. A memória ganha secções Facts, Preferences, Commitments e Detail Files, com origem e data em cada fato, e o consolidador ignora senhas e tokens.
 29. Permissões por conector e por web: em Configurações, Permissões, cada família pode ficar em "perguntar para algumas ações" ou "sempre perguntar", com contagem de sites, tarefas, rotinas, regras e aprovações pendentes. A política vale antes do modo auto e depois das regras explícitas.
 30. Notícias com Amei: cada item tem o botão Amei, que guarda o sinal no estado e entra no contexto do agente; o resumo de uso por provedor está em `GET /api/usage`.
+31. Cofre e dados: em Configurações, Segurança, o Armazenamento seguro cifra credenciais com DPAPI do Windows, lista só nome e usuário mascarado e nunca devolve o segredo pela API. A exportação em `GET /api/export` gera o JSON do estado, memória, identidade e config sem o token remoto e sem o cofre. O mesmo painel mostra o dispositivo atual, e o resumo de uso por provedor aparece no painel Custo.
 
 ## Configuração
 
@@ -180,16 +181,16 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs
 ~~~
 
-São 191 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 194 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 195 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 198 testes quando o provider está disponível.
 
 ## Estrutura
 
