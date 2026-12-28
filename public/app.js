@@ -5136,7 +5136,7 @@ function bindTakeover() {
       if (takeoverState.on === true) {
         applyTakeover(false, "").then(refreshTakeover).catch(function () {});
       } else {
-        applyTakeover(true, "Você entregou o navegador para o bot").then(refreshTakeover).catch(function () {});
+        applyTakeover(true, "Você pediu a janela para fazer login ou captcha").then(refreshTakeover).catch(function () {});
       }
     });
   }
