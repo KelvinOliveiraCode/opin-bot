@@ -42,6 +42,7 @@ function parseArgs(argv) {
     port: Number(process.env.OPIN_RELAY_PORT) || 19988,
     visible: process.env.OPIN_RELAY_VISIBLE === "1",
     profile: process.env.OPIN_RELAY_PROFILE || "",
+    attach: process.env.OPIN_RELAY_ATTACH || "",
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -49,6 +50,7 @@ function parseArgs(argv) {
     if (arg === "--port") out.port = Number(argv[++i]);
     else if (arg === "--visible") out.visible = true;
     else if (arg === "--profile") out.profile = argv[++i] || "";
+    else if (arg === "--attach") out.attach = argv[++i] || "";
     else if (arg === "--help" || arg === "-h") out.help = true;
   }
   if (!Number.isInteger(out.port) || out.port < 1 || out.port > 65535) out.port = 19988;
@@ -64,6 +66,20 @@ function configuredProfile() {
     // sem config legível: cai no perfil padrão.
   }
   return "main";
+}
+
+// Endereço do navegador já aberto para o relay se ligar em vez de lançar outro.
+function configuredAttach() {
+  try {
+    const cfg = JSON.parse(readFileSync(path.join(ROOT, "config.json"), "utf8"));
+    const value = cfg && cfg.browser && cfg.browser.attachUrl;
+    if (typeof value === "string" && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/.test(value.trim())) {
+      return value.trim();
+    }
+  } catch {
+    // sem config legível: sem attach.
+  }
+  return "";
 }
 
 const opts = parseArgs(process.argv.slice(2));
@@ -120,6 +136,11 @@ let browserChild = null;
 let browserPort = 0;
 let browserLaunch = null;
 let launchVisible = false;
+// Navegador já aberto do usuário: quando o attach responde, o relay usa a
+// instância dele e não lança outra. botWindowId guarda a janela do bot.
+let attachUrl = String(opts.attach || "").trim() || configuredAttach();
+let attached = false;
+let botWindowId = "";
 const takeover = { on: false, reason: "", since: 0 };
 let takeoverTabId = "";
 
@@ -168,6 +189,8 @@ function stopBrowser() {
   browserChild = null;
   browserPort = 0;
   takeoverTabId = "";
+  attached = false;
+  botWindowId = "";
   if (!child || child.exitCode !== null) return;
   try {
     if (process.platform === "win32") {
@@ -285,8 +308,39 @@ async function launchBrowser(visible = launchVisible) {
   throw relayError("O navegador não respondeu ao CDP a tempo.", 504);
 }
 
+async function attachProbe() {
+  if (!attachUrl) return 0;
+  try {
+    const base = attachUrl.replace(/\/+$/, "");
+    const info = await fetchJson(base + "/json/version", 3000);
+    const wsUrl = info && info.webSocketDebuggerUrl;
+    if (typeof wsUrl !== "string" || !wsUrl) return 0;
+    const m = /:(\d+)\//.exec(wsUrl);
+    return m ? Number(m[1]) : Number(new URL(base).port || 0);
+  } catch {
+    return 0;
+  }
+}
+
 async function ensureBrowser() {
+  if (attached && browserPort > 0) {
+    const still = await attachProbe();
+    if (still) {
+      browserPort = still;
+      return browserPort;
+    }
+    attached = false;
+    browserPort = 0;
+  }
   if (browserChild && browserChild.exitCode === null && browserPort > 0) return browserPort;
+  const attachPort = await attachProbe();
+  if (attachPort) {
+    attached = true;
+    browserChild = null;
+    browserPort = attachPort;
+    launchVisible = true;
+    return browserPort;
+  }
   if (browserLaunch) return browserLaunch;
   browserLaunch = launchBrowser().finally(() => {
     browserLaunch = null;
@@ -400,14 +454,14 @@ function cdpClient(ws) {
 }
 
 async function listTargets() {
-  if (!browserChild || browserChild.exitCode !== null || !browserPort) return [];
+  if (!browserPort) return [];
   const list = await fetchJson(`http://${HOST}:${browserPort}/json/list`, 5000);
   if (!Array.isArray(list)) return [];
   return list.filter((entry) => entry && entry.type === "page" && typeof entry.id === "string");
 }
 
 async function pageEvaluate(tabId, expression) {
-  if (!browserChild || browserChild.exitCode !== null || !browserPort) {
+  if (!browserPort) {
     throw relayError("Aba não encontrada: " + tabId, 404);
   }
   let targets;
@@ -543,8 +597,11 @@ async function openUrl(url) {
   const cdp = cdpClient(ws);
   let targetId = "";
   try {
-    const created = await cdp.send("Target.createTarget", { url, background: false });
+    const params = { url, background: false };
+    if (attached && !botWindowId) params.newWindow = true;
+    const created = await cdp.send("Target.createTarget", params);
     targetId = created && typeof created.targetId === "string" ? created.targetId : "";
+    if (attached && !botWindowId && targetId) botWindowId = targetId;
   } finally {
     cdp.close();
   }
@@ -589,6 +646,14 @@ async function ensureInstructionsTab() {
 
 async function takeoverEnable(reason) {
   if (takeover.on) return true;
+  if (attached) {
+    // Navegador do usuário: não relança, só entrega a janela do bot e o foco.
+    await ensureInstructionsTab();
+    takeover.on = true;
+    takeover.reason = String(reason || "").trim().slice(0, 200);
+    takeover.since = Date.now();
+    return true;
+  }
   const urls = await takeoverCaptureTabs();
   launchVisible = true;
   try {
@@ -618,6 +683,7 @@ function takeoverStatus() {
     on: takeover.on,
     reason: takeover.reason,
     visible: launchVisible,
+    attached,
     since: takeover.since ? new Date(takeover.since).toISOString() : null,
   };
 }

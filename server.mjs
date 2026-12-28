@@ -1252,7 +1252,10 @@ export function createApp(options = {}) {
       // relayUrl inválida cai no padrão; a chamada seguinte devolve erro claro.
     }
     try {
-      const child = spawn(process.execPath, [relayPath, "--port", String(port)], {
+      const relayArgs = [relayPath, "--port", String(port)];
+      const attach = typeof cfg.browser?.attachUrl === "string" ? cfg.browser.attachUrl.trim() : "";
+      if (attach) relayArgs.push("--attach", attach);
+      const child = spawn(process.execPath, relayArgs, {
         cwd: rootDir,
         detached: true,
         stdio: "ignore",

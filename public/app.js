@@ -2755,6 +2755,8 @@ function renderConfig() {
   if (research && document.activeElement !== research) research.checked = sandbox.researchEnabled !== false;
   setVal("sandbox-maxbytes", sandbox.maxFetchBytes || 200000);
   setVal("sandbox-timeout", sandbox.timeoutMs || 8000);
+  var browserCfg = cfg.browser || {};
+  setVal("browser-attach", browserCfg.attachUrl || "");
 
   var remote = cfg.remote || {};
   var remoteOn = byId("remote-enabled");
@@ -4937,7 +4939,8 @@ function setup() {
         researchEnabled: byId("sandbox-research").checked,
         maxFetchBytes: Number(val("sandbox-maxbytes")) || 200000,
         timeoutMs: Number(val("sandbox-timeout")) || 8000
-      }
+      },
+      browser: { attachUrl: val("browser-attach").trim() }
     })
       .then(function () {
         setFeedback(fb, "Permissões salvas");

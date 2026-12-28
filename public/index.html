@@ -933,7 +933,12 @@
                     <input type="number" id="sandbox-timeout" min="1000" max="30000">
                   </div>
                 </div>
-                <p class="hint">Sempre desligados: ferramentas, navegador e escrita fora da memória. Hosts privados e loopback são bloqueados.</p>
+                <div class="field">
+                  <label for="browser-attach">Navegador já aberto (opcional)</label>
+                  <input type="text" id="browser-attach" placeholder="http://127.0.0.1:9222">
+                  <p class="hint">Vazio: o bot abre a janela dele no Helium, Edge ou Chrome. Para usar o seu navegador aberto, inicie o Helium com --remote-debugging-port=9222 e cole o endereço aqui. Com a porta aberta, programas locais podem controlar o navegador.</p>
+                </div>
+                <p class="hint">Hosts privados e loopback são bloqueados na pesquisa e no navegador.</p>
                 <div class="row">
                   <button type="submit" class="btn primary">Salvar permissões</button>
                   <span class="feedback" id="sandbox-feedback" role="status" aria-live="polite"></span>
