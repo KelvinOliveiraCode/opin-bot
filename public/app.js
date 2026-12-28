@@ -1497,7 +1497,7 @@ function renderAgentIdentity() {
   var identity = state.identity || {};
   var soulFile = identity.soul || {};
   var persona = (state.config && state.config.persona) || {};
-  var soulText = String(soulFile.text || "").trim();
+  var soulText = String(soulFile.preview || soulFile.text || "").trim();
   var soulPreview;
   if (soulText) {
     soulPreview = soulText.replace(/^#.*(\r?\n)+/, "").replace(/\s+/g, " ").trim().slice(0, 260);
@@ -1553,7 +1553,8 @@ function openSoulEditor() {
   var area = byId("soul-text");
   if (!scrim || !area) return;
   var soul = (state && state.identity && state.identity.soul) || {};
-  area.value = soul.text || "";
+  var initial = soul.text || soul.preview || "";
+  area.value = initial;
   var fb = byId("soul-feedback");
   if (fb) {
     fb.textContent = "";
@@ -1561,6 +1562,13 @@ function openSoulEditor() {
   }
   scrim.hidden = false;
   area.focus();
+  // O estado carrega só o preview; o texto completo vem da rota ao abrir.
+  api("/api/identity")
+    .then(function (out) {
+      if (!out || !out.soul || typeof out.soul.text !== "string") return;
+      if (area.value === initial) area.value = out.soul.text;
+    })
+    .catch(function () {});
 }
 
 function closeSoulEditor() {

@@ -65,7 +65,9 @@ test("GET /api/identity expõe SOUL e MEMÓRIA, e POST salva o SOUL", async () =
 
     const state = await (await fetch(`${addr.url}/api/state`)).json();
     assert.equal(state.identity.soul.exists, true);
-    assert.match(state.identity.soul.text, /SOUL de teste/);
+    // O estado carrega o preview, não o texto inteiro.
+    assert.match(state.identity.soul.preview, /SOUL de teste/);
+    assert.equal(state.identity.soul.text, undefined);
   } finally {
     await app.close();
     fs.rmSync(setup.dir, { recursive: true, force: true });

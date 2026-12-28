@@ -488,6 +488,41 @@ export function createApp(options = {}) {
     };
   }
 
+  // Cache da identidade: lê o SOUL só quando o ficheiro muda e manda para o
+  // estado apenas o preview, não o texto inteiro, a cada broadcast SSE.
+  let identityCache = { key: "", value: null };
+  function identitySnapshot() {
+    const file = soulPath(store.memoryDir);
+    let st = null;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      // sem SOUL: cai no preview vazio.
+    }
+    const key = file + ":" + (st ? `${st.mtimeMs}:${st.size}` : "0");
+    if (identityCache.key !== key) {
+      const soul = readIdentityFile(file);
+      identityCache = {
+        key,
+        value: {
+          soul: {
+            preview: soul.text.replace(/\s+/g, " ").trim().slice(0, 400),
+            updatedAt: soul.updatedAt,
+            exists: soul.exists
+          }
+        }
+      };
+    }
+    let memoryUpdatedAt = null;
+    try {
+      const ms = fs.statSync(store.memoryMainPath);
+      memoryUpdatedAt = new Date(ms.mtimeMs).toISOString();
+    } catch {
+      // memória ainda não criada.
+    }
+    return { ...identityCache.value, memoryUpdatedAt };
+  }
+
   function snapshot() {
     return {
       now: new Date().toISOString(),
@@ -499,14 +534,7 @@ export function createApp(options = {}) {
       },
       config: cfg,
       memory: store.readMemory(),
-      identity: (() => {
-        const soul = readIdentityFile(soulPath(store.memoryDir));
-        const memoryFile = readIdentityFile(store.memoryMainPath);
-        return {
-          soul: { text: soul.text, updatedAt: soul.updatedAt, exists: soul.exists },
-          memoryUpdatedAt: memoryFile.updatedAt
-        };
-      })(),
+      identity: identitySnapshot(),
       conversations: store.listConversations(),
       goals: store.state.goals,
       ideas: store.state.ideas,
