@@ -29,7 +29,6 @@ var newsTimesDraft = [];
 var briefTimesDraft = [];
 var newsTimesSig = "";
 var briefTimesSig = "";
-var notifPanelOpen = false;
 var activeAgentTab = "lista";
 var activeArtifactId = "";
 var artifactDetail = null;
@@ -1549,7 +1548,7 @@ function renderAgentInbox() {
 }
 
 // Sinalização das abas: um ponto no canto quando há pendências (aprovações)
-// ou não lidas (caixa). Contagens exatas vivem no header e nas próprias listas.
+// ou não lidas (caixa). A lista do pane é a superfície única de notificações.
 function setAgentTabBadge(tab, count) {
   var btn = byId("agent-tab-" + tab);
   if (!btn) return;
@@ -2154,50 +2153,11 @@ function renderSites() {
 }
 
 // ---------- notificações ----------
+// A superfície única é o pane Caixa do painel do agente; o header não tem sino.
 
 function markNotificationRead(id) {
   return postJSON("/api/notifications/read", id && id !== "all" ? { id: id } : {})
     .then(function () { return refreshState(); });
-}
-
-function renderNotifications() {
-  var list = (state && state.notifications) || [];
-  var unread = list.filter(function (n) { return !n.read; }).length;
-  var badge = byId("notif-badge");
-  if (badge) {
-    badge.hidden = unread === 0;
-    badge.textContent = unread > 9 ? "9+" : String(unread);
-  }
-  var toggle = byId("notif-toggle");
-  if (toggle) {
-    toggle.classList.toggle("has-unread", unread > 0);
-    toggle.setAttribute("aria-expanded", notifPanelOpen ? "true" : "false");
-  }
-  var panel = byId("notif-panel");
-  if (panel) panel.hidden = !notifPanelOpen;
-  var ul = byId("notif-list");
-  if (!ul) return;
-  ul.textContent = "";
-  if (!list.length) {
-    ul.appendChild(el("li", "empty", "Nenhuma notificação."));
-    return;
-  }
-  list.forEach(function (n) {
-    var li = el("li", "notif-item" + (n.read ? "" : " unread"));
-    var btn = el("button", "notif-open");
-    btn.type = "button";
-    btn.appendChild(el("span", "notif-title", n.title || n.kind || "Aviso"));
-    if (n.text) btn.appendChild(el("span", "notif-text", n.text));
-    btn.appendChild(el("span", "notif-meta", formatDate(n.ts)));
-    btn.title = "Marcar como lida" + (n.link ? " e abrir" : "");
-    btn.addEventListener("click", function () {
-      markNotificationRead(n.id).then(function () {
-        if (n.link && byId("view-" + n.link)) switchView(n.link);
-      });
-    });
-    li.appendChild(btn);
-    ul.appendChild(li);
-  });
 }
 
 // ---------- provedores ----------
@@ -4022,7 +3982,6 @@ function render() {
   if (!state) return;
   renderStatus();
   applyMascot();
-  renderNotifications();
   renderAttachments();
   renderChat();
   renderQuestions();
@@ -4223,35 +4182,21 @@ function setup() {
     }
   });
 
-  // notificações
-  byId("notif-toggle").addEventListener("click", function () {
-    notifPanelOpen = !notifPanelOpen;
-    renderNotifications();
-  });
-  byId("notif-close").addEventListener("click", function () {
-    notifPanelOpen = false;
-    renderNotifications();
-  });
-  byId("notif-read-all").addEventListener("click", function () {
-    markNotificationRead("all").catch(function () {});
-  });
-  byId("notif-clear").addEventListener("click", function () {
-    postJSON("/api/notifications/clear", {})
-      .then(function () { return refreshState(); })
-      .catch(function () {});
-  });
-
-  // status do bot abre os detalhes da conversa
-  byId("bot-status").addEventListener("click", function () {
-    var form = byId("handoff-form");
-    if (form.hidden) {
-      form.hidden = false;
-      byId("handoff-toggle").setAttribute("aria-expanded", "true");
-      renderHandoff();
-    }
-    var goal = byId("handoff-goal");
-    if (goal) goal.focus();
-  });
+  // caixa de notificações (pane Caixa do painel do agente)
+  var notifReadAll = byId("notif-read-all");
+  if (notifReadAll) {
+    notifReadAll.addEventListener("click", function () {
+      markNotificationRead("all").catch(function () {});
+    });
+  }
+  var notifClear = byId("notif-clear");
+  if (notifClear) {
+    notifClear.addEventListener("click", function () {
+      postJSON("/api/notifications/clear", {})
+        .then(function () { return refreshState(); })
+        .catch(function () {});
+    });
+  }
 
   // modo ativo
   byId("presence-toggle").addEventListener("click", function () {
@@ -4288,10 +4233,6 @@ function setup() {
     }
     if (ev.key !== "Escape") return;
     closeDrawer();
-    if (notifPanelOpen) {
-      notifPanelOpen = false;
-      renderNotifications();
-    }
   });
 
   // listas de trabalho (painel do agente)
@@ -4300,10 +4241,13 @@ function setup() {
     if (localStorage.getItem("opin.dock") === "fechado") dockOpen = false;
   } catch (e) {}
   syncDockLayout();
-  byId("dock-toggle").addEventListener("click", function () {
-    toggleDock();
-    try { localStorage.setItem("opin.dock", dockOpen ? "aberto" : "fechado"); } catch (e) {}
-  });
+  var dockToggle = byId("dock-toggle");
+  if (dockToggle) {
+    dockToggle.addEventListener("click", function () {
+      toggleDock();
+      try { localStorage.setItem("opin.dock", dockOpen ? "aberto" : "fechado"); } catch (e) {}
+    });
+  }
 
   // painel do agente
   var agentClose = byId("agent-close");

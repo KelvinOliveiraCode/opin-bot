@@ -306,10 +306,8 @@ select { cursor: pointer; }
   white-space: nowrap;
   padding: 6px 8px;
   border-radius: 10px;
-  cursor: pointer;
 }
 
-.run-status:hover { background: var(--surface); color: var(--ink); }
 .run-status.busy { color: var(--accent-text); animation: status-breathe 1.5s ease-in-out infinite; }
 
 .chat-scroll {
@@ -1055,8 +1053,15 @@ a.copy-btn { display: inline-flex; align-items: center; }
   flex-direction: column;
 }
 
+/* Um único gatilho do painel do agente por tela: a partir de 720px (rail em
+   coluna) quem abre é #rail-agent-toggle; abaixo disso o rail vira a barra
+   inferior rolável e o gatilho é o botão do header (#dock-toggle). */
 .dock-toggle { display: grid; }
 .dock-toggle[aria-expanded="true"] { color: var(--ink); background: var(--surface); }
+
+@media (min-width: 720px) {
+  .dock-toggle { display: none; }
+}
 
 .workspace-dock {
   flex: 0 0 308px;
@@ -1339,84 +1344,7 @@ a.copy-btn { display: inline-flex; align-items: center; }
   white-space: nowrap;
 }
 
-/* Notificações */
-
-.notif-btn { position: relative; }
-.notif-btn.has-unread { color: var(--ink); }
-
-.notif-badge {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-}
-
-.notif-badge[hidden] { display: none; }
-
-.notif-panel {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: calc(100% - 32px);
-  max-width: 760px;
-  max-height: 300px;
-  margin: 0 auto 10px;
-  padding: 12px 14px;
-  background: var(--surface);
-  border-radius: 20px;
-  border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
-}
-
-.notif-panel[hidden] { display: none; }
-
-.notif-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.notif-head strong { font-size: 15px; }
-
-.notif-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-}
-
-.notif-item { border-radius: 12px; }
-.notif-item.unread { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-
-.notif-open {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  text-align: left;
-  color: var(--ink);
-}
-
-.notif-open:hover { background: var(--surface-2); }
-.notif-title { font-size: 13px; font-weight: 700; }
-.notif-text { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.notif-meta { font-size: 12px; color: var(--muted); }
+/* Notificações: a superfície única é o pane Caixa do painel do agente. */
 
 /* Modo ativo */
 
@@ -1590,8 +1518,7 @@ a.copy-btn { display: inline-flex; align-items: center; }
 [data-theme="contraste"] .news-item,
 [data-theme="contraste"] .goal-item,
 [data-theme="contraste"] .idea-item,
-[data-theme="contraste"] .site-item,
-[data-theme="contraste"] .notif-panel {
+[data-theme="contraste"] .site-item {
   border: 1px solid #ffffff;
 }
 
@@ -1604,7 +1531,6 @@ a.copy-btn { display: inline-flex; align-items: center; }
 }
 
 @media (max-width: 719px) {
-  .notif-panel { width: calc(100% - 20px); }
   .chat-top { gap: 6px; padding: 8px 10px; }
   .thread-chip { padding: 6px 8px; font-size: 12px; max-width: 34%; }
   .chat-top-right { gap: 0; flex-wrap: nowrap; min-width: 0; }
@@ -2140,6 +2066,13 @@ a.copy-btn { display: inline-flex; align-items: center; }
   margin: 2px 0 10px;
 }
 
+.agent-pane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0 10px;
+}
+
 /* ---------- Painel do agente: acordeões ---------- */
 
 .agent-acc { border-bottom: 1px solid color-mix(in srgb, var(--ink) 6%, transparent); }
@@ -2627,6 +2560,8 @@ a.copy-btn { display: inline-flex; align-items: center; }
 /* ---------- Mobile: rail em blocos ---------- */
 
 @media (max-width: 719px) {
+  /* O gatilho do painel do agente vira o botão do header nesta faixa. */
+  .rail-agent-block { display: none; }
   .rail-block { flex-direction: row; }
   .rail-sep { display: none; }
   .rail-foot { margin-top: 0; }

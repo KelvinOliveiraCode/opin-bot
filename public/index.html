@@ -56,7 +56,7 @@
       </button>
     </div>
     <div class="rail-sep" role="separator" aria-hidden="true"></div>
-    <div class="rail-block" role="group" aria-label="Atalhos">
+    <div class="rail-block rail-agent-block" role="group" aria-label="Atalhos">
       <button type="button" class="rail-agent-btn" id="rail-agent-toggle" aria-label="Painel do agente" data-tip="Painel do agente" aria-expanded="true" aria-controls="workspace-dock">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
       </button>
@@ -80,15 +80,11 @@
           <button type="button" class="icon-btn dock-toggle" id="dock-toggle" aria-label="Painel do agente" aria-expanded="true" aria-controls="workspace-dock" title="Painel do agente">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
           </button>
-          <button type="button" class="icon-btn notif-btn" id="notif-toggle" aria-label="Notificações" aria-expanded="false" aria-controls="notif-panel" title="Notificações">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-            <span class="notif-badge" id="notif-badge" hidden>0</span>
-          </button>
           <button type="button" class="icon-btn" id="handoff-toggle" aria-label="Detalhes e handoff da conversa" aria-expanded="false" aria-controls="handoff-form" title="Status, objetivo e próximo passo da conversa">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2"/></svg>
           </button>
           <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
-          <button type="button" class="run-status" id="bot-status" role="status" aria-live="polite" title="Abrir status da conversa">ocioso</button>
+          <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
           <button type="button" class="icon-btn presence-pill" id="presence-toggle" title="Modo ativo" aria-label="Modo ativo" aria-pressed="false">
             <span class="presence-dot" aria-hidden="true"></span>
           </button>
@@ -106,17 +102,6 @@
           <button type="button" class="btn mini" id="takeover-done">Já fiz, liberar</button>
           <button type="button" class="btn mini" id="takeover-skip">Pular, liberar</button>
         </div>
-      </div>
-      <div class="notif-panel" id="notif-panel" hidden role="region" aria-label="Notificações">
-        <div class="notif-head">
-          <strong>Notificações</strong>
-          <div class="row">
-            <button type="button" class="btn mini" id="notif-read-all">Marcar todas como lidas</button>
-            <button type="button" class="btn mini" id="notif-clear">Limpar</button>
-            <button type="button" class="btn mini" id="notif-close">Fechar</button>
-          </div>
-        </div>
-        <ul class="notif-list" id="notif-list"></ul>
       </div>
       <form class="handoff" id="handoff-form" hidden>
         <p class="hint handoff-hint">Status é só um rótulo manual da conversa, exibido no topo e no painel do agente. Objetivo e próximo passo guardam o contexto para você e para o modelo. O especialista escolhido soma as instruções da persona nesta conversa.</p>
@@ -258,6 +243,10 @@
               <div class="agent-memory" id="agent-memory"></div>
             </div>
             <div class="agent-pane" id="agent-pane-caixa" role="tabpanel" aria-labelledby="agent-tab-caixa">
+              <div class="agent-pane-tools">
+                <button type="button" class="btn mini" id="notif-read-all">Marcar todas como lidas</button>
+                <button type="button" class="btn mini" id="notif-clear">Limpar</button>
+              </div>
               <ul class="agent-inbox" id="agent-inbox"></ul>
             </div>
           </div>
