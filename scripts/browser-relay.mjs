@@ -348,6 +348,11 @@ async function tryAttach() {
 
 async function ensureBrowser() {
   if (await tryAttach()) return browserPort;
+  // Com o navegador do usuário configurado, não abre uma instância própria:
+  // uma janela extra ao fundo é pior do que a mensagem clara de indisponível.
+  if (attachUrl) {
+    throw relayError("O navegador configurado em " + attachUrl + " não respondeu. Abra-o com a porta de depuração ou limpe o campo em Configurações.", 503);
+  }
   if (browserChild && browserChild.exitCode === null && browserPort > 0) return browserPort;
   if (browserLaunch) return browserLaunch;
   browserLaunch = launchBrowser().finally(() => {
@@ -702,6 +707,9 @@ async function takeoverEnable(reason) {
     takeover.reason = String(reason || "").trim().slice(0, 200);
     takeover.since = Date.now();
     return true;
+  }
+  if (attachUrl) {
+    throw relayError("O navegador configurado em " + attachUrl + " não respondeu. Abra-o com a porta de depuração ou limpe o campo em Configurações.", 503);
   }
   const urls = await takeoverCaptureTabs();
   launchVisible = true;

@@ -23,7 +23,7 @@ import { Store, actionTarget, cleanArtifactPath, normalizeArtifactFiles, normali
 import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
-import { effectiveSandbox, sandboxCapabilities } from "./lib/sandbox.mjs";
+import { effectiveSandbox, safeFetchText, sandboxCapabilities } from "./lib/sandbox.mjs";
 import { runResearch } from "./lib/research.mjs";
 import {
   buildAttempts,
@@ -94,6 +94,19 @@ const ARTIFACT_HTML_CSP =
   "img-src 'self' data: blob: https:; " +
   "font-src 'self' data: blob: https:; " +
   "connect-src 'none'; form-action 'none'";
+
+// Texto legível de uma página: tira script/style/tags e resolve entidades comuns.
+function stripHtml(html) {
+  return String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"');
+}
 
 function artifactMime(filePath) {
   const ext = path.extname(String(filePath || "")).toLowerCase();
@@ -879,6 +892,22 @@ export function createApp(options = {}) {
           }
           refreshNews({ reason: "chat" });
           push(acao, "Busca de notícias iniciada", true, "");
+        } else if (acao === "pagina") {
+          const target = pickText(raw.url || raw.endereco, 2000);
+          if (!target) throw new Error("endereço da página vazio");
+          const allowPrivate = cfg.sandbox?.allowPrivateHosts === true;
+          const page = await safeFetchText(target, { allowPrivateHosts: allowPrivate, maxBytes: 300000, timeoutMs: 12000 });
+          if (!page.ok) throw new Error(page.error || "falha ao abrir a página");
+          const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(page.text);
+          const title = (titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim() : "") || page.url;
+          const text = stripHtml(page.text).replace(/\s+/g, " ").trim().slice(0, 20000);
+          store.addArtifact({
+            title: "Página: " + title.slice(0, 80),
+            kind: "nota",
+            content: (page.url ? "Fonte: " + page.url + "\n\n" : "") + (text || "(sem texto legível)"),
+            conversationId
+          });
+          push(acao, "Página lida", true, (title + " · " + (text.slice(0, 180) || "sem texto")).slice(0, 240));
         } else if (acao === "feed_adicionar") {
           const feed = store.addFeed({ name: pickText(raw.nome, 80), url: pickText(raw.url, 500) });
           broadcastState();
