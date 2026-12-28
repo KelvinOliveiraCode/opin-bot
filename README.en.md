@@ -154,7 +154,8 @@ The relay accepts `POST /takeover { enable: true, reason? }` to hand the browser
 23. Native agent: with `sandbox.tools` on (default), chat runs Pi with native tools to read and edit files on the PC, while memory, research, routines and orchestration use the background model without tools. Chat shows reasoning when the provider sends thinking blocks.
 24. Automatic approvals and expiration: beyond the permanent rules, `approval.mode` can be set to `auto`, which runs the low-risk categories (add site, reminder and task) without asking and keeps browser and disk writes behind approval. `approval.away` disables the automatic mode when you are away. Pending approvals expire on their own when the absence goes past the `approval.unattendedExpireMs` cap (default 30 minutes).
 25. Routine triggers: besides the schedule, a routine can fire on a file change (change-watch, with a minimum interval) or on an external webhook (`POST /api/webhooks/:id`, with an optional secret). A routine with a trigger does not run on the schedule.
-26. Browser takeover: the bot hands the browser over to a human for login or captcha and takes control back afterwards. The chat action `tomada` and the `GET/POST /api/browser/takeover` routes do this; while the human is in control, the relay refuses the bot's actions.
+26. Browser takeover: the bot hands the browser over to a human for login or captcha and takes control back afterwards. The chat action `tomada` and the `GET/POST /api/browser/takeover` routes do this; while the human is in control, the relay refuses the bot's actions. The relay starts by itself on the first click, with no manual command.
+27. Proactivity without repetition and ideas with approval: the active-mode check-in compares its content with the last one and skips when nothing changed, rotating the title and section order. Once a day at 09:10 the bot proposes two ideas from goals, tasks, news, memory and recent messages, stores them as new and runs nothing until you say pode fazer in chat. News ships with three default times: 08:00, 12:00 and 18:00.
 
 ## Configuration
 
@@ -176,16 +177,16 @@ The relay accepts `POST /takeover { enable: true, reason? }` to hand the browser
 ## Verification
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs
 ~~~
 
-That is 176 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 178 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-The full suite is `node --test`, 180 tests when the provider is available.
+The full suite is `node --test`, 182 tests when the provider is available.
 
 ## Structure
 

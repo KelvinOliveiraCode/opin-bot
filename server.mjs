@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -396,6 +397,9 @@ export function createApp(options = {}) {
   const bot = { status: "ocioso", activity: "" };
   const sseClients = new Set();
   let lastPresenceAt = Date.now();
+  let lastCheckinSignature = "";
+  let checkinTurn = 0;
+  const CHECKIN_TITLES = ["Atualização", "Check-in", "Panorama", "Resumo"];
 
   function notify({ kind = "aviso", title = "", text = "", link = "" } = {}) {
     const entry = store.addNotification({ kind, title, text, link });
@@ -607,7 +611,13 @@ export function createApp(options = {}) {
     const effort = cfg.model.effort || "medium";
     const modelKey = `${target.provider}/${target.model}@${effort}`;
     const toolsEnabled = cfg.sandbox?.tools !== false;
-    const systemPrompt = buildPersona(cfg, { tools: toolsEnabled }) + expertSuffix(expertId);
+    const openIdeas = store.state.ideas.filter((i) => i.status === "nova").slice(0, 5);
+    const ideasContext = openIdeas.length
+      ? " Ideias propostas ao usuário e ainda não aprovadas: " +
+        openIdeas.map((i) => `"${i.text.replace(/\s+/g, " ").slice(0, 180)}"`).join("; ") +
+        '. Só comece uma ideia depois que o usuário disser explicitamente "pode fazer"; ao começar, diga em uma frase o que vai fazer.'
+      : "";
+    const systemPrompt = buildPersona(cfg, { tools: toolsEnabled }) + expertSuffix(expertId) + ideasContext;
     const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
     if (
       pi &&
@@ -942,6 +952,7 @@ export function createApp(options = {}) {
         } else if (acao === "tomada") {
           const on = raw.ativa !== false;
           const reason = pickText(raw.motivo || raw.reason, 200);
+          if (on) await ensureRelayUp();
           const relay = getTakeoverRelay();
           const out = on ? await relay.takeover(true, reason) : await relay.takeover(false, "");
           push(
@@ -1217,6 +1228,48 @@ export function createApp(options = {}) {
     return createBrowserRelay({ relayUrl, allowPrivateHosts: false, timeoutMs: 90000 });
   }
 
+  // Sobe o relay do navegador sob demanda: clicar no botão de takeover não deve
+  // exigir que o usuário rode comando. Spawn oculto e detached, espera /health.
+  async function ensureRelayUp() {
+    const b = cfg.browser || {};
+    const relayUrl = (typeof b.relayUrl === "string" && b.relayUrl ? b.relayUrl : "http://127.0.0.1:19988").replace(/\/+$/, "");
+    const probe = async () => {
+      try {
+        const res = await fetch(relayUrl + "/health", { signal: AbortSignal.timeout(2000) });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    };
+    if (await probe()) return true;
+    const relayPath = path.join(rootDir, "scripts", "browser-relay.mjs");
+    if (!fs.existsSync(relayPath)) return false;
+    let port = 19988;
+    try {
+      const parsed = new URL(relayUrl);
+      if (parsed.port) port = Number(parsed.port);
+    } catch {
+      // relayUrl inválida cai no padrão; a chamada seguinte devolve erro claro.
+    }
+    try {
+      const child = spawn(process.execPath, [relayPath, "--port", String(port)], {
+        cwd: rootDir,
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true
+      });
+      child.on("error", () => {});
+      child.unref();
+    } catch {
+      return false;
+    }
+    for (let i = 0; i < 48; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (await probe()) return true;
+    }
+    return false;
+  }
+
   async function executeApprovalAction(kind, payload = {}) {
     if (kind === "site.add") {
       const site = store.addSite({ name: payload.name, url: payload.url, purpose: payload.purpose || "Aprovado pelo usuário" });
@@ -1247,6 +1300,11 @@ export function createApp(options = {}) {
       if (!data || !data.url) {
         const err = new Error("Endereço inválido para o navegador");
         err.status = 400;
+        throw err;
+      }
+      if (!(await ensureRelayUp())) {
+        const err = new Error("O relay do navegador não subiu automaticamente");
+        err.status = 503;
         throw err;
       }
       const takeover = await getTakeoverRelay().takeoverStatus();
@@ -1550,44 +1608,74 @@ export function createApp(options = {}) {
     }
   }
 
-  function buildCheckinLines() {
-    const lines = [];
+  function checkinSections() {
+    const sections = [];
     const reminders = store.state.reminders.filter((r) => !r.done);
     if (reminders.length) {
-      lines.push(`Lembretes pendentes (${reminders.length}):`);
-      reminders.slice(0, 3).forEach((r) => lines.push(r.text));
+      sections.push({ label: `Lembretes pendentes (${reminders.length}):`, items: reminders.slice(0, 3).map((r) => r.text) });
     }
     const openTasks = store.state.tasks.filter((t) => !t.done);
     if (openTasks.length) {
-      lines.push(`Tarefas abertas (${openTasks.length}):`);
-      openTasks.slice(0, 3).forEach((t) => lines.push(t.text));
+      sections.push({ label: `Tarefas abertas (${openTasks.length}):`, items: openTasks.slice(0, 3).map((t) => t.text) });
     }
     const activeGoals = store.state.goals.filter((g) => g.status === "ativa");
     if (activeGoals.length) {
-      lines.push(`Metas ativas (${activeGoals.length}):`);
-      activeGoals.slice(0, 3).forEach((g) => lines.push(`${g.title} (${g.progress || 0}%)`));
+      sections.push({ label: `Metas ativas (${activeGoals.length}):`, items: activeGoals.slice(0, 3).map((g) => `${g.title} (${g.progress || 0}%)`) });
     }
     const news = store.state.news;
     if (news.items?.length) {
-      lines.push(`Notícias recentes (${news.items.length}):`);
-      news.items.slice(0, 2).forEach((item) => {
-        lines.push(item.title + (item.source ? ` (${item.source})` : ""));
+      sections.push({
+        label: `Notícias recentes (${news.items.length}):`,
+        items: news.items.slice(0, 2).map((item) => item.title + (item.source ? ` (${item.source})` : ""))
       });
     }
     const pendingApprovals = store.state.approvals.filter((a) => a.status === "pendente");
-    if (pendingApprovals.length) lines.push(`Aprovações pendentes: ${pendingApprovals.length}.`);
-    if (!lines.length) lines.push("Nada pendente agora. Tudo em dia.");
-    return lines;
+    if (pendingApprovals.length) {
+      sections.push({ label: "Aprovações pendentes:", items: [`${pendingApprovals.length} aguardando você`] });
+    }
+    const openIdeas = store.state.ideas.filter((i) => i.status === "nova");
+    if (openIdeas.length) {
+      sections.push({ label: "Ideias propostas:", items: openIdeas.slice(0, 2).map((i) => i.text.slice(0, 120)) });
+    }
+    return sections;
   }
 
-  async function runPresenceCheck({ reason = "agenda", now = new Date(), checkQuiet = true } = {}) {
+  // Assinatura do conteúdo, independente da ordem: se nada mudou, não repete.
+  function checkinSignature(sections) {
+    return sections
+      .map((s) => s.label + "|" + s.items.join("|"))
+      .sort()
+      .join("\n");
+  }
+
+  async function runPresenceCheck({ reason = "agenda", now = new Date(), checkQuiet = true, force = false } = {}) {
     try {
       if (checkQuiet && inQuietHours(now, cfg.proactivity.quietHours)) {
         return { delivered: false, skipped: "quiet" };
       }
-      const lines = buildCheckinLines();
-      const title = `Atualização das ${localTimeKey(now)}`;
+      const sections = checkinSections();
+      const signature = checkinSignature(sections) || "vazio";
+      if (!force && signature === lastCheckinSignature) {
+        // Mesma informação de antes: não vale repetir e gastar a paciência do usuário.
+        lastPresenceAt = Date.now();
+        logActivity("presence", "Check-in adiado: nada mudou desde o último");
+        return { delivered: false, skipped: "same" };
+      }
+      let lines;
+      if (!sections.length) {
+        lines = ["Nada pendente agora. Tudo em dia."];
+      } else {
+        lines = [];
+        for (let i = 0; i < sections.length; i++) {
+          const section = sections[(i + checkinTurn) % sections.length];
+          if (section.label) lines.push(section.label);
+          for (const item of section.items) lines.push(item);
+        }
+      }
+      const title = `${CHECKIN_TITLES[checkinTurn % CHECKIN_TITLES.length]} das ${localTimeKey(now)}`;
       const entry = store.addMessage("main", "assistant", `${title}:`, { card: { title, lines } });
+      lastCheckinSignature = signature;
+      checkinTurn += 1;
       logActivity("presence", `Check-in entregue (${reason})`);
       lastPresenceAt = Date.now();
       if (reason === "agenda") notify({ kind: "presence", title, text: lines[0] || "", link: "conversa" });
@@ -1598,6 +1686,151 @@ export function createApp(options = {}) {
       broadcastState();
       return { delivered: false, skipped: "error", error: String(err?.message || err) };
     }
+  }
+
+  // ---------- ideias ----------
+
+  function normalizeIdeaText(text) {
+    return String(text || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function ideasLookAlike(a, b) {
+    const words = (t) => new Set(normalizeIdeaText(t).split(" ").filter((w) => w.length > 3));
+    const A = words(a);
+    const B = words(b);
+    if (!A.size || !B.size) return false;
+    let overlap = 0;
+    for (const w of A) if (B.has(w)) overlap += 1;
+    return overlap / Math.min(A.size, B.size) >= 0.6;
+  }
+
+  function parseIdeaList(raw) {
+    const out = [];
+    const match = String(raw || "").match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        const obj = JSON.parse(match[0]);
+        const arr = Array.isArray(obj.ideias) ? obj.ideias : Array.isArray(obj.ideas) ? obj.ideas : [];
+        for (const item of arr) if (typeof item === "string" && item.trim()) out.push(item.trim());
+      } catch {
+        // JSON quebrado cai na leitura por linha.
+      }
+    }
+    if (!out.length) {
+      for (const line of String(raw || "").split(/\r?\n/)) {
+        const clean = line.replace(/^[\s\-*\d.)]+/, "").trim();
+        if (clean.length >= 20) out.push(clean);
+      }
+    }
+    return out.slice(0, 4);
+  }
+
+  let ideaQueue = Promise.resolve();
+
+  function enqueueIdeaProposal(now) {
+    ideaQueue = ideaQueue
+      .then(() => runIdeaProposal(now))
+      .catch((err) => console.error("[opin-bot] ideias:", err?.message || err));
+    return ideaQueue;
+  }
+
+  // Propõe ideias com base no contexto do usuário. Nada é executado: a ideia só
+  // vira ação depois que o usuário disser "pode fazer" no chat.
+  async function runIdeaProposal(now = new Date()) {
+    const context = [];
+    const activeGoals = store.state.goals.filter((g) => g.status === "ativa").slice(0, 4);
+    if (activeGoals.length) context.push("Metas ativas: " + activeGoals.map((g) => `${g.title} (${g.progress || 0}%)`).join("; "));
+    const openTasks = store.state.tasks.filter((t) => !t.done).slice(0, 5);
+    if (openTasks.length) context.push("Tarefas abertas: " + openTasks.map((t) => t.text).join("; "));
+    const news = store.state.news.items.slice(0, 5);
+    if (news.length) context.push("Notícias recentes: " + news.map((n) => n.title).join("; "));
+    const memory = store.readMemory().main.replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 900);
+    if (memory) context.push("Memória: " + memory);
+    const conv = store.getConversation("main");
+    const userLines = (conv?.messages || [])
+      .filter((m) => m.role === "user")
+      .slice(-4)
+      .map((m) => String(m.text || "").replace(/\s+/g, " ").slice(0, 180));
+    if (userLines.length) context.push("Últimas mensagens do usuário: " + userLines.join(" | "));
+    const openIdeas = store.state.ideas.slice(0, 8).map((i) => i.text.slice(0, 120));
+    if (openIdeas.length) context.push("Ideias já propostas (não repetir): " + openIdeas.join(" | "));
+    if (!context.length) {
+      logActivity("idea", "Proposta de ideias adiada: sem contexto do usuário");
+      return { ok: false, skipped: "empty" };
+    }
+    if (overDailyBudget()) {
+      logActivity("idea", "Proposta de ideias adiada: teto de custo atingido");
+      return { ok: false, skipped: "budget" };
+    }
+    const target = { ...cfg.model.background };
+    const client = piFactory({
+      cwd: rootDir,
+      provider: target.provider,
+      model: target.model,
+      ephemeral: true,
+      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      timeoutMs: 120000
+    });
+    let result = null;
+    let error = "";
+    try {
+      if (client && typeof client.start === "function") await client.start();
+      result = await client.prompt(
+        [
+          "[Proposta de ideias]",
+          "Leia o contexto abaixo e proponha 2 ideias novas, concretas e úteis para o usuário, ligadas ao que ele já quer ou está fazendo.",
+          "Cada ideia deve ter de 1 a 2 frases e terminar declarando o contrato de autonomia: você prepara, mas não executa nada até o usuário dizer pode fazer.",
+          "Não repita ideias já propostas. Nada de generalidades.",
+          "",
+          "[Contexto do usuário]",
+          context.join("\n"),
+          "",
+          "Responda apenas com JSON válido no formato {\"ideias\":[\"...\",\"...\"]}, sem cercas de código."
+        ].join("\n")
+      );
+    } catch (err) {
+      error = String(err?.message || err).slice(0, 300);
+    } finally {
+      await stopPiInstance(client);
+    }
+    recordModelUsage({ role: "idea", ...target, result, ok: !error });
+    const text = String(result?.text || "").trim();
+    if (error || !text) {
+      logActivity("idea_error", "Falha ao propor ideias: " + (error || "resposta vazia"));
+      broadcastState();
+      return { ok: false, skipped: "error" };
+    }
+    const candidates = parseIdeaList(text);
+    const fresh = [];
+    const known = store.state.ideas.map((i) => i.text);
+    for (const candidate of candidates) {
+      const clean = String(candidate).replace(/\s+/g, " ").trim().slice(0, 400);
+      if (clean.length < 20) continue;
+      if (known.some((k) => ideasLookAlike(k, clean))) continue;
+      if (fresh.some((k) => ideasLookAlike(k, clean))) continue;
+      fresh.push(clean);
+      if (fresh.length >= 2) break;
+    }
+    if (!fresh.length) {
+      logActivity("idea", "Nenhuma ideia nova: todas parecidas com as existentes");
+      return { ok: true, added: 0 };
+    }
+    for (const ideaText of fresh) store.addIdea(ideaText, "main");
+    const title = "Ideias novas";
+    const entry = store.addMessage("main", "assistant", "Separei ideias novas. Faço só depois que você disser pode fazer:", {
+      card: { title, lines: fresh }
+    });
+    notify({ kind: "idea", title, text: fresh[0].slice(0, 120), link: "conversa" });
+    store.addAudit("agente", "propôs ideias", fresh.map((t) => t.slice(0, 80)).join(" | "), "idea");
+    logActivity("idea", `Propôs ${fresh.length} ideia${fresh.length === 1 ? "" : "s"}`);
+    broadcastState();
+    return { ok: true, added: fresh.length, messageId: entry?.id || "" };
   }
 
   // ---------- rotinas ----------
@@ -1941,6 +2174,12 @@ export function createApp(options = {}) {
     if (cfg.briefing.enabled && briefTimes.includes(timeKey) && !store.briefSlotRan(briefSlot)) {
       store.markBriefSlot(briefSlot, dateKey);
       await runBrief({ reason: "agenda", now });
+    }
+
+    // Uma proposta de ideias por dia, só no modo ativo. Nunca executa nada.
+    if (cfg.proactivity.active === true && timeKey === "09:10" && store.state.meta.lastIdeaDate !== dateKey) {
+      store.noteIdeaProposal(dateKey);
+      enqueueIdeaProposal(now);
     }
 
     for (const routine of store.state.routines) {
@@ -2340,6 +2579,9 @@ export function createApp(options = {}) {
 
     if (method === "GET" && pathname === "/api/browser/takeover") {
     try {
+      if (!(await ensureRelayUp())) {
+        return sendJson(res, 503, { error: "O relay do navegador não subiu automaticamente. Verifique o Node e tente de novo." });
+      }
       return sendJson(res, 200, await getTakeoverRelay().takeoverStatus());
     } catch (err) {
       return sendJson(res, 503, { error: relayErrorMessage(err) });
@@ -2350,6 +2592,9 @@ export function createApp(options = {}) {
     const body = await readBody(req);
     const enable = body.enable === true;
     try {
+      if (!(await ensureRelayUp())) {
+        return sendJson(res, 503, { error: "O relay do navegador não subiu automaticamente. Verifique o Node e tente de novo." });
+      }
       const out = await getTakeoverRelay().takeover(enable, body.reason);
       store.addAudit(
         "usuário",
@@ -2988,7 +3233,7 @@ export function createApp(options = {}) {
     if (method === "GET" && pathname === "/api/config") return sendJson(res, 200, cfg);
 
     if (method === "POST" && pathname === "/api/presence/run") {
-      const result = await runPresenceCheck({ reason: "manual", now: new Date(), checkQuiet: false });
+      const result = await runPresenceCheck({ reason: "manual", now: new Date(), checkQuiet: false, force: true });
       return sendJson(res, 200, result);
     }
 
@@ -3056,6 +3301,7 @@ export function createApp(options = {}) {
     waitForResearch: () => researchQueue,
     waitForRoutine: () => routineQueue,
     waitForOrchestration: () => orchestrateQueue,
+    waitForIdeas: () => ideaQueue,
     async waitForIdle() {
       for (;;) {
         const queues = [chatQueue, routineQueue, researchQueue, orchestrateQueue, memoryQueue];
