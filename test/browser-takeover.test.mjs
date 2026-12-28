@@ -116,6 +116,12 @@ test("rota /api/browser/takeover proxyia o estado e registra auditoria", async (
       state.audit.some((entry) => entry.action === "entregou o navegador ao humano" || entry.text === "entregou o navegador ao humano"),
       JSON.stringify(state.audit.slice(-3))
     );
+    // O chat recebe o aviso de entrega, com o que fazer na janela do bot.
+    const main = state.conversations.find((c) => c.id === "main");
+    const handover = main.messages.at(-1);
+    assert.equal(handover.role, "assistant");
+    assert.match(handover.text, /Navegador aberto para você/);
+    assert.equal(handover.card.title, "Navegador sob seu controle");
 
     const off = await fetch(`${addr.url}/api/browser/takeover`, {
       method: "POST",
@@ -124,6 +130,9 @@ test("rota /api/browser/takeover proxyia o estado e registra auditoria", async (
     });
     assert.equal((await off.json()).on, false);
     assert.equal(relay.state.calls.at(-1).enable, false);
+    const afterState = await (await fetch(`${addr.url}/api/state`)).json();
+    const afterMain = afterState.conversations.find((c) => c.id === "main");
+    assert.match(afterMain.messages.at(-1).text, /Navegador liberado para o bot/);
   } finally {
     await app.close();
     await new Promise((resolve) => relay.server.close(resolve));

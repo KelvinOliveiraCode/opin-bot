@@ -115,6 +115,22 @@ let browserPort = 0;
 let browserLaunch = null;
 let launchVisible = false;
 const takeover = { on: false, reason: "", since: 0 };
+let takeoverTabId = "";
+
+// Aba de instruções da janela do OPIN BOT. Grupos de abas nativos não são
+// scriptáveis via CDP sem extensão; a janela dedicada (perfil próprio) é o
+// espaço do bot, e esta aba mostra como assumir e devolver o controle.
+const INSTRUCTIONS_URL =
+  "data:text/html;charset=utf-8," +
+  encodeURIComponent(
+    "<!doctype html><meta charset=utf-8><title>OPIN BOT · navegador</title>" +
+      "<style>body{font:16px/1.5 system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}" +
+      "main{max-width:560px;padding:32px}h1{font-size:20px}p{margin:12px 0}</style>" +
+      "<main><h1>OPIN BOT</h1>" +
+      "<p>Esta janela é do OPIN BOT. Você está no controle.</p>" +
+      "<p>Faça o login ou o captcha nas outras abas. Quando terminar, volte ao OPIN BOT e clique em Já fiz, liberar.</p>" +
+      "<p>O bot não age no navegador enquanto você controla.</p></main>"
+  );
 
 function takeoverDisable() {
   takeover.on = false;
@@ -127,7 +143,14 @@ async function takeoverCaptureTabs() {
   try {
     const targets = await listTargets();
     return targets
-      .filter((entry) => entry.type === "page" && typeof entry.url === "string" && entry.url && entry.url !== "about:blank")
+      .filter(
+        (entry) =>
+          entry.type === "page" &&
+          typeof entry.url === "string" &&
+          entry.url &&
+          entry.url !== "about:blank" &&
+          !entry.url.startsWith("data:"),
+      )
       .map((entry) => entry.url);
   } catch {
     return [];
@@ -138,6 +161,7 @@ function stopBrowser() {
   const child = browserChild;
   browserChild = null;
   browserPort = 0;
+  takeoverTabId = "";
   if (!child || child.exitCode !== null) return;
   try {
     if (process.platform === "win32") {
@@ -523,6 +547,40 @@ async function openUrl(url) {
   return targetId;
 }
 
+// Traz a aba para a frente, o que também levanta a janela do navegador.
+async function activateTarget(targetId) {
+  try {
+    if (!targetId || !browserPort) return;
+    const version = await fetchJson(`http://${HOST}:${browserPort}/json/version`, 5000);
+    const ws = await openWebSocket(version.webSocketDebuggerUrl);
+    const cdp = cdpClient(ws);
+    try {
+      await cdp.send("Target.activateTarget", { targetId });
+    } finally {
+      cdp.close();
+    }
+  } catch {
+    // sem foco: a janela ainda abre, só pode não vir para frente.
+  }
+}
+
+async function ensureInstructionsTab() {
+  try {
+    if (takeoverTabId) {
+      const targets = await listTargets();
+      if (targets.some((entry) => entry.targetId === takeoverTabId)) {
+        await activateTarget(takeoverTabId);
+        return takeoverTabId;
+      }
+    }
+    takeoverTabId = await openUrl(INSTRUCTIONS_URL);
+    await activateTarget(takeoverTabId);
+    return takeoverTabId;
+  } catch {
+    return "";
+  }
+}
+
 async function takeoverEnable(reason) {
   if (takeover.on) return true;
   const urls = await takeoverCaptureTabs();
@@ -542,6 +600,7 @@ async function takeoverEnable(reason) {
       }
     }),
   );
+  await ensureInstructionsTab();
   takeover.on = true;
   takeover.reason = String(reason || "").trim().slice(0, 200);
   takeover.since = Date.now();

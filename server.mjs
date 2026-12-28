@@ -2602,6 +2602,24 @@ export function createApp(options = {}) {
         String(body.reason || "").slice(0, 200),
         enable ? "on" : "off",
       );
+      // Aviso no chat: a janela abre e o usuário precisa saber o que fazer.
+      if (enable) {
+        store.addMessage(
+          "main",
+          "assistant",
+          "Navegador aberto para você. Faça o login ou o captcha na janela do OPIN BOT; quando terminar, clique em Já fiz, liberar no aviso do topo.",
+          {
+            card: {
+              title: "Navegador sob seu controle",
+              lines: ["O bot não age no navegador até você liberar.", "A janela é do OPIN BOT: assuma e devolva no aviso do topo."]
+            }
+          }
+        );
+        notify({ kind: "takeover", title: "Navegador entregue a você", text: "Faça o login e devolva quando terminar.", link: "conversa" });
+      } else {
+        store.addMessage("main", "assistant", "Navegador liberado para o bot.");
+        notify({ kind: "takeover", title: "Navegador liberado", text: "O bot voltou a agir no navegador.", link: "conversa" });
+      }
       broadcastState();
       return sendJson(res, 200, out);
     } catch (err) {
