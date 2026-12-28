@@ -4232,14 +4232,22 @@ function setup() {
       }
     }
     if (ev.key !== "Escape") return;
+    if (typeof dockOpen !== "undefined" && dockOpen && window.innerWidth <= 899) {
+      dockOpen = false;
+      syncDockLayout();
+      try { localStorage.setItem("opin.dock", "fechado"); } catch (e) {}
+    }
     closeDrawer();
   });
 
   // listas de trabalho (painel do agente)
-  dockOpen = true;
+  // Em janela estreita o painel abre sobre o chat; começa fechado, a menos que
+  // o usuário tenha deixado aberto de propósito.
+  var storedDock = null;
   try {
-    if (localStorage.getItem("opin.dock") === "fechado") dockOpen = false;
+    storedDock = localStorage.getItem("opin.dock");
   } catch (e) {}
+  dockOpen = storedDock ? storedDock !== "fechado" : window.innerWidth > 899;
   syncDockLayout();
   var dockToggle = byId("dock-toggle");
   if (dockToggle) {

@@ -982,10 +982,34 @@ a.copy-btn { display: inline-flex; align-items: center; }
 .card-link { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--accent-text); text-decoration: none; }
 .card-link:hover { text-decoration: underline; }
 
-.handoff { width: calc(100% - 32px); max-width: 760px; margin: 0 auto 10px; background: var(--surface); border-radius: 20px; padding: 14px 16px; flex: none; }
+/* O menu de status flutua sobre a conversa: abrir não reflui o chat nem empurra
+   o composer, então não quebra a tela em janela curta. */
+.view-chat { position: relative; }
+.handoff {
+  position: absolute;
+  top: 62px;
+  left: 0;
+  right: 0;
+  width: min(760px, calc(100% - 32px));
+  margin: 0 auto;
+  max-height: calc(100% - 150px);
+  overflow-y: auto;
+  z-index: 45;
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 14px 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  animation: handoff-in 0.18s var(--ease) both;
+}
 .handoff[hidden] { display: none; }
 .handoff .field { margin-bottom: 10px; }
 .handoff .row { margin-top: 4px; }
+@keyframes handoff-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@media (max-width: 719px) {
+  .handoff { top: 54px; width: calc(100% - 16px); max-height: calc(100% - 130px); }
+}
 
 .thread-state { font-size: 13px; color: var(--muted); white-space: nowrap; padding-right: 2px; }
 
