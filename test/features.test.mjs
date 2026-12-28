@@ -355,7 +355,7 @@ test("rotinas: agendador executa no horário com modelo de fundo, uma vez por di
     assert.ok(s.routines.find((r) => r.id === created.id).lastRunDate);
     const bg = pi.clients.find((c) => c.opts.ephemeral === true);
     assert.ok(bg);
-    assert.equal(bg.opts.provider, "nvidia");
+    assert.equal(bg.opts.provider, "nim");
     assert.ok(pi.calls.some((c) => c.text.includes("Revisar tarefas") && c.text.includes("Liste as tarefas abertas")));
     assert.ok(s.conversations.find((c) => c.id === "main").messages.some((m) => m.text === "Resumo da rotina"));
 

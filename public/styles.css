@@ -144,7 +144,7 @@ input, select, textarea {
   transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-input[type="text"], input[type="search"], input[type="time"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="time"], input[type="number"], input[type="password"], input[type="url"], input[type="email"], select, textarea {
   width: 100%;
   background: var(--surface-2);
   color: var(--ink);

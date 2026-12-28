@@ -419,7 +419,7 @@ test("memória é revisada pelo modelo de fundo depois da resposta", async () =>
 
     const bgClient = pi.clients.find((c) => c.opts.ephemeral === true);
     assert.ok(bgClient, "o modelo de fundo deveria rodar em sessão efêmera");
-    assert.equal(bgClient.opts.provider, "nvidia");
+    assert.equal(bgClient.opts.provider, "nim");
     assert.equal(bgClient.opts.model, "nvidia/nemotron-3.5-lightning-30b-a3b");
     assert.ok(pi.calls.some((c) => c.text.includes("[Memória principal atual]")));
 
