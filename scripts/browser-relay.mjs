@@ -322,25 +322,31 @@ async function attachProbe() {
   }
 }
 
-async function ensureBrowser() {
+// Tenta usar o navegador já aberto do usuário. Devolve true quando está ligado.
+async function tryAttach() {
+  if (!attachUrl) return false;
   if (attached && browserPort > 0) {
     const still = await attachProbe();
     if (still) {
       browserPort = still;
-      return browserPort;
+      return true;
     }
     attached = false;
     browserPort = 0;
+    return false;
   }
+  const port = await attachProbe();
+  if (!port) return false;
+  attached = true;
+  browserChild = null;
+  browserPort = port;
+  launchVisible = true;
+  return true;
+}
+
+async function ensureBrowser() {
+  if (await tryAttach()) return browserPort;
   if (browserChild && browserChild.exitCode === null && browserPort > 0) return browserPort;
-  const attachPort = await attachProbe();
-  if (attachPort) {
-    attached = true;
-    browserChild = null;
-    browserPort = attachPort;
-    launchVisible = true;
-    return browserPort;
-  }
   if (browserLaunch) return browserLaunch;
   browserLaunch = launchBrowser().finally(() => {
     browserLaunch = null;
@@ -646,7 +652,7 @@ async function ensureInstructionsTab() {
 
 async function takeoverEnable(reason) {
   if (takeover.on) return true;
-  if (attached) {
+  if (await tryAttach()) {
     // Navegador do usuário: não relança, só entrega a janela do bot e o foco.
     await ensureInstructionsTab();
     takeover.on = true;
