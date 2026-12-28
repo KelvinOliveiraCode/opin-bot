@@ -939,6 +939,23 @@
                   <p class="hint">Vazio: o bot abre a janela dele no Helium, Edge ou Chrome. Para usar o seu navegador aberto, inicie o Helium com --remote-debugging-port=9222 e cole o endereço aqui. Com a porta aberta, programas locais podem controlar o navegador.</p>
                 </div>
                 <p class="hint">Hosts privados e loopback são bloqueados na pesquisa e no navegador.</p>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="policy-connectors">Permissões de conectores</label>
+                    <select id="policy-connectors">
+                      <option value="some">Perguntar para algumas ações</option>
+                      <option value="always">Sempre perguntar</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="policy-web">Permissões de web</label>
+                    <select id="policy-web">
+                      <option value="some">Perguntar para algumas ações</option>
+                      <option value="always">Sempre perguntar antes de acessar qualquer site</option>
+                    </select>
+                  </div>
+                </div>
+                <p class="hint" id="permissions-counts"></p>
                 <div class="row">
                   <button type="submit" class="btn primary">Salvar permissões</button>
                   <span class="feedback" id="sandbox-feedback" role="status" aria-live="polite"></span>
@@ -1059,6 +1076,18 @@
       <span class="feedback" id="login-feedback" role="status" aria-live="polite"></span>
     </div>
   </form>
+</div>
+<div class="modal-scrim" id="soul-scrim" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="soul-title">
+    <h3 id="soul-title">SOUL.md</h3>
+    <p class="hint">Se alterar este arquivo, avise o usuário. O SOUL entra no prompt de todas as conversas.</p>
+    <textarea id="soul-text" rows="14" spellcheck="false"></textarea>
+    <div class="row">
+      <button type="button" class="btn primary" id="soul-save">Salvar SOUL</button>
+      <button type="button" class="btn" id="soul-cancel">Cancelar</button>
+      <span class="feedback" id="soul-feedback" role="status" aria-live="polite"></span>
+    </div>
+  </div>
 </div>
 <script src="/app.js" defer></script>
 </body>

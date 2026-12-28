@@ -1493,19 +1493,44 @@ function renderAgentIdentity() {
   row.appendChild(edit);
   box.appendChild(row);
 
+  var identity = state.identity || {};
+  var soulFile = identity.soul || {};
   var persona = (state.config && state.config.persona) || {};
-  var soulPreview = persona.tone || "Sem tom definido ainda.";
-  if (persona.guidelines) soulPreview += " " + String(persona.guidelines).replace(/\s+/g, " ").trim();
-  fillAgentGradientCard(byId("agent-soul"), "SOUL", soulPreview.slice(0, 260), lastActivityTs("chat_action"), function () {
-    switchView("config");
-    switchSettingsTab("persona");
-  });
+  var soulText = String(soulFile.text || "").trim();
+  var soulPreview;
+  if (soulText) {
+    soulPreview = soulText.replace(/^#.*(\r?\n)+/, "").replace(/\s+/g, " ").trim().slice(0, 260);
+  } else {
+    soulPreview = (persona.tone || "Sem tom definido ainda.") + (persona.guidelines ? " " + String(persona.guidelines).replace(/\s+/g, " ").trim() : "");
+    soulPreview = soulPreview.slice(0, 260);
+  }
+  fillAgentGradientCard(byId("agent-soul"), "SOUL", soulPreview, soulFile.updatedAt || lastActivityTs("chat_action"), openSoulEditor);
 
   var mem = splitMemoryMarker((state.memory || {}).main || "", "").body.replace(/\s+/g, " ").trim();
   var memPreview = mem ? mem.slice(0, 220) : "Memória vazia. O bot aprende com as conversas.";
-  fillAgentGradientCard(byId("agent-memory"), "MEMÓRIA", memPreview, state.memoryUpdatedAt || lastActivityTs("memory"), function () {
+  fillAgentGradientCard(byId("agent-memory"), "MEMÓRIA", memPreview, (identity.memoryUpdatedAt || state.memoryUpdatedAt) || lastActivityTs("memory"), function () {
     switchView("memoria");
   });
+}
+
+function openSoulEditor() {
+  var scrim = byId("soul-scrim");
+  var area = byId("soul-text");
+  if (!scrim || !area) return;
+  var soul = (state && state.identity && state.identity.soul) || {};
+  area.value = soul.text || "";
+  var fb = byId("soul-feedback");
+  if (fb) {
+    fb.textContent = "";
+    fb.classList.remove("bad");
+  }
+  scrim.hidden = false;
+  area.focus();
+}
+
+function closeSoulEditor() {
+  var scrim = byId("soul-scrim");
+  if (scrim) scrim.hidden = true;
 }
 
 function agentNotificationIcon(kind) {
@@ -1770,6 +1795,10 @@ function renderNews() {
   (news.saved || []).forEach(function (savedItem) {
     if (savedItem && savedItem.id) savedIds[savedItem.id] = true;
   });
+  var likedIds = {};
+  (news.liked || []).forEach(function (likedItem) {
+    if (likedItem && likedItem.id) likedIds[likedItem.id] = true;
+  });
   items.forEach(function (item) {
     var li = el("li", "news-item");
     if (item.image && /^https?:\/\//i.test(item.image)) {
@@ -1808,6 +1837,11 @@ function renderNews() {
     });
     actions.appendChild(talk);
     if (item.id) {
+      var like = el("button", "btn mini" + (likedIds[item.id] ? " primary" : ""), "Amei");
+      like.type = "button";
+      like.setAttribute("aria-pressed", likedIds[item.id] ? "true" : "false");
+      like.addEventListener("click", function () { curateNews(item.id, "like"); });
+      actions.appendChild(like);
       if (savedIds[item.id]) {
         actions.appendChild(el("span", "news-meta", "Salva"));
       } else {
@@ -2757,6 +2791,20 @@ function renderConfig() {
   setVal("sandbox-timeout", sandbox.timeoutMs || 8000);
   var browserCfg = cfg.browser || {};
   setVal("browser-attach", browserCfg.attachUrl || "");
+  var policyCfg = (cfg.approval && cfg.approval.policy) || {};
+  setVal("policy-connectors", policyCfg.connectors === "always" ? "always" : "some");
+  setVal("policy-web", policyCfg.web === "always" ? "always" : "some");
+  var countsEl = byId("permissions-counts");
+  if (countsEl && state) {
+    var pendingApprovals = (state.approvals || []).filter(function (a) { return a && a.status === "pendente"; }).length;
+    var openTasks = (state.tasks || []).filter(function (t) { return t && !t.done; }).length;
+    countsEl.textContent =
+      "Sites " + (state.sites || []).length +
+      ", tarefas " + openTasks +
+      ", rotinas " + (state.routines || []).length +
+      ", regras " + (state.rules || []).length +
+      ", aprovações pendentes " + pendingApprovals + ".";
+  }
 
   var remote = cfg.remote || {};
   var remoteOn = byId("remote-enabled");
@@ -4200,6 +4248,29 @@ function setup() {
     });
   }
 
+  // SOUL.md
+  var soulSave = byId("soul-save");
+  if (soulSave) {
+    soulSave.addEventListener("click", function () {
+      var fb = byId("soul-feedback");
+      postJSON("/api/identity/soul", { text: val("soul-text") })
+        .then(function () {
+          closeSoulEditor();
+          setFeedback(fb, "SOUL salvo");
+          return refreshState();
+        })
+        .catch(function () { setFeedback(fb, "Falha ao salvar o SOUL", true); });
+    });
+  }
+  var soulCancel = byId("soul-cancel");
+  if (soulCancel) soulCancel.addEventListener("click", closeSoulEditor);
+  var soulScrimEl = byId("soul-scrim");
+  if (soulScrimEl) {
+    soulScrimEl.addEventListener("click", function (ev) {
+      if (ev.target === soulScrimEl) closeSoulEditor();
+    });
+  }
+
   // modo ativo
   byId("presence-toggle").addEventListener("click", function () {
     var active = !!(state && state.presence && state.presence.active);
@@ -4234,6 +4305,11 @@ function setup() {
       }
     }
     if (ev.key !== "Escape") return;
+    var soulScrimNow = byId("soul-scrim");
+    if (soulScrimNow && !soulScrimNow.hidden) {
+      closeSoulEditor();
+      return;
+    }
     if (typeof dockOpen !== "undefined" && dockOpen && window.innerWidth <= 899) {
       dockOpen = false;
       syncDockLayout();
@@ -4940,7 +5016,8 @@ function setup() {
         maxFetchBytes: Number(val("sandbox-maxbytes")) || 200000,
         timeoutMs: Number(val("sandbox-timeout")) || 8000
       },
-      browser: { attachUrl: val("browser-attach").trim() }
+      browser: { attachUrl: val("browser-attach").trim() },
+      approval: { policy: { connectors: val("policy-connectors") || "some", web: val("policy-web") || "some" } }
     })
       .then(function () {
         setFeedback(fb, "Permissões salvas");

@@ -2607,3 +2607,11 @@ a.copy-btn { display: inline-flex; align-items: center; }
 
   .agent-head { padding: 12px 12px 8px; }
 }
+
+/* SOUL.md: modal de edição da identidade */
+.modal-scrim { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, 0.55); }
+.modal-scrim[hidden] { display: none; }
+.modal-card { width: min(720px, 100%); max-height: calc(100vh - 64px); overflow-y: auto; background: var(--surface); border-radius: 20px; padding: 20px 22px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.45); }
+.modal-card h3 { margin: 0 0 6px; }
+.modal-card textarea { width: 100%; min-height: 260px; margin: 10px 0 14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+

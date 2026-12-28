@@ -156,6 +156,9 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 25. Gatilhos de rotina: além do horário, uma rotina pode disparar por mudança em um arquivo (change-watch, com intervalo mínimo) ou por webhook externo (`POST /api/webhooks/:id`, com segredo opcional). Rotina com gatilho não roda pelo horário.
 26. Tomada do navegador: o bot entrega o navegador ao humano para login ou captcha e recupera o controle depois. A ação de chat `tomada` e as rotas `GET/POST /api/browser/takeover` fazem isso; enquanto o humano controla, o relay recusa as ações do bot. O relay sobe sozinho no primeiro clique, sem comando manual. A janela do bot abre no Helium quando ele está instalado, com uma aba de instruções, e cai para Edge ou Chrome quando não há Helium. Entregar e liberar deixam um aviso no chat. Para o bot usar o seu navegador já aberto, inicie o Helium com --remote-debugging-port=9222 e preencha o endereço em Configurações, Permissões; vazio abre a janela do bot. Com a porta aberta, programas locais podem controlar o navegador.
 27. Proatividade sem repetição e ideias com aprovação: o check-in do modo ativo compara o conteúdo com o último enviado e não repete quando nada mudou, alternando o título e a ordem das seções. Uma vez por dia, às 09:10, o bot propõe duas ideias a partir das metas, tarefas, notícias, memória e últimas mensagens, guarda como novas e não executa nada até você dizer pode fazer no chat. As notícias vêm com três horários por padrão: 08:00, 12:00 e 18:00.
+28. Identidade e memória no estilo Muse: SOUL.md e MEMORY.md ficam na pasta de memória, com data de atualização, e entram no prompt. O SOUL é editável pelo painel Identidade, com o aviso de contar ao usuário quando mudar. A memória ganha secções Facts, Preferences, Commitments e Detail Files, com origem e data em cada fato, e o consolidador ignora senhas e tokens.
+29. Permissões por conector e por web: em Configurações, Permissões, cada família pode ficar em "perguntar para algumas ações" ou "sempre perguntar", com contagem de sites, tarefas, rotinas, regras e aprovações pendentes. A política vale antes do modo auto e depois das regras explícitas.
+30. Notícias com Amei: cada item tem o botão Amei, que guarda o sinal no estado e entra no contexto do agente; o resumo de uso por provedor está em `GET /api/usage`.
 
 ## Configuração
 
@@ -177,16 +180,16 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs
 ~~~
 
-São 178 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 191 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 182 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 195 testes quando o provider está disponível.
 
 ## Estrutura
 

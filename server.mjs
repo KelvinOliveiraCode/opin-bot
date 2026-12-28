@@ -35,6 +35,9 @@ import {
 } from "./lib/router.mjs";
 import { buildGoalPrompt, goalProgressPatch, parseNextAction, shouldAttempt } from "./lib/goals.mjs";
 import { shouldRunFileWatch, markFileWatchRun, seedFileWatch } from "./lib/routine-triggers.mjs";
+import { readIdentityFile, writeIdentityFile, soulPath, soulContext, defaultSoulText } from "./lib/identity.mjs";
+import { mustAlwaysAsk, normalizePolicy, summarizePermissions } from "./lib/permissions-policy.mjs";
+import { summarizeUsage } from "./lib/usage-summary.mjs";
 import { createBrowserRelay } from "./lib/browser.mjs";
 import { actionPolicy, normalizeAction } from "./lib/actions.mjs";
 import { piToolsArg, providerDescriptor, registerProvider } from "./lib/connectors.mjs";
@@ -370,6 +373,10 @@ export function createApp(options = {}) {
   let cfg = loadConfig(configPath);
   const memoryDirFor = (config) => (config?.memory?.shared === false ? privateMemoryDir : sharedMemoryDir);
   const store = new Store(dataDir, memoryDirFor(cfg));
+  // Semeia o SOUL.md na primeira execução, para a identidade já nascer com texto.
+  if (!readIdentityFile(soulPath(store.memoryDir)).exists) {
+    writeIdentityFile(soulPath(store.memoryDir), defaultSoulText());
+  }
   const uploadsDir = path.join(dataDir, "uploads");
 
   // Alterna a pasta da memória conforme a escolha do usuário. Ao sair do modo
@@ -491,6 +498,14 @@ export function createApp(options = {}) {
       },
       config: cfg,
       memory: store.readMemory(),
+      identity: (() => {
+        const soul = readIdentityFile(soulPath(store.memoryDir));
+        const memoryFile = readIdentityFile(store.memoryMainPath);
+        return {
+          soul: { text: soul.text, updatedAt: soul.updatedAt, exists: soul.exists },
+          memoryUpdatedAt: memoryFile.updatedAt
+        };
+      })(),
       conversations: store.listConversations(),
       goals: store.state.goals,
       ideas: store.state.ideas,
@@ -617,7 +632,13 @@ export function createApp(options = {}) {
         openIdeas.map((i) => `"${i.text.replace(/\s+/g, " ").slice(0, 180)}"`).join("; ") +
         '. Só comece uma ideia depois que o usuário disser explicitamente "pode fazer"; ao começar, diga em uma frase o que vai fazer.'
       : "";
-    const systemPrompt = buildPersona(cfg, { tools: toolsEnabled }) + expertSuffix(expertId) + ideasContext;
+    const soulText = readIdentityFile(soulPath(store.memoryDir)).text;
+    const soulBlock = soulContext(soulText);
+    const systemPrompt =
+      buildPersona(cfg, { tools: toolsEnabled }) +
+      expertSuffix(expertId) +
+      ideasContext +
+      (soulBlock ? " " + soulBlock : "");
     const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
     if (
       pi &&
@@ -1393,6 +1414,15 @@ export function createApp(options = {}) {
       broadcastState();
       return { approval, executed };
     }
+    // Política "sempre perguntar": sem regra explícita, a ação fica pendente
+    // mesmo no modo auto. Regras allow continuam valendo como permissão dada.
+    if (mustAlwaysAsk(kind, cfg.approval.policy)) {
+      const approval = store.addApproval({ kind, label, payload, status: "pendente", note: "Política: sempre perguntar" });
+      store.addAudit("política", "ação sempre pede aprovação", target, kind);
+      logActivity("approval", `Ação ${kind} aguardando aprovação (sempre perguntar): ${target}`.slice(0, 140));
+      broadcastState();
+      return { approval, executed: false };
+    }
     // Modo auto (fora do away): categorias de baixo risco executam sem perguntar.
     // Regras permanentes acima têm precedência; o padrão "ask" não muda nada.
     if (cfg.approval.mode === "auto" && cfg.approval.away !== true && LOW_RISK_APPROVAL_KINDS.has(kind)) {
@@ -1753,6 +1783,8 @@ export function createApp(options = {}) {
     if (openTasks.length) context.push("Tarefas abertas: " + openTasks.map((t) => t.text).join("; "));
     const news = store.state.news.items.slice(0, 5);
     if (news.length) context.push("Notícias recentes: " + news.map((n) => n.title).join("; "));
+    const liked = Array.isArray(store.state.news.liked) ? store.state.news.liked.slice(-5) : [];
+    if (liked.length) context.push("Notícias marcadas com Amei (o usuário gostou): " + liked.map((n) => n.title).join("; "));
     const memory = store.readMemory().main.replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 900);
     if (memory) context.push("Memória: " + memory);
     const conv = store.getConversation("main");
@@ -2521,9 +2553,28 @@ export function createApp(options = {}) {
       return sendJson(res, 200, {
         today,
         recent: store.state.usage.slice(-50).reverse(),
+        summary: summarizeUsage(store.state.usage),
         capUsd: cfg.model.dailyCapUsd,
         remainingUsd: remainingBudget(today, cfg.model.dailyCapUsd)
       });
+    }
+
+    if (method === "GET" && pathname === "/api/identity") {
+      const soul = readIdentityFile(soulPath(store.memoryDir));
+      const memory = readIdentityFile(store.memoryMainPath);
+      return sendJson(res, 200, { soul, memory });
+    }
+
+    if (method === "POST" && pathname === "/api/identity/soul") {
+      const body = await readBody(req);
+      const text = typeof body.text === "string" ? body.text : "";
+      if (text.length > 20000) return sendJson(res, 400, { error: "SOUL muito longo" });
+      const saved = writeIdentityFile(soulPath(store.memoryDir), text);
+      store.addAudit("usuário", "editou o SOUL", "", "identity");
+      logActivity("identity", "SOUL atualizado");
+      resetPi();
+      broadcastState();
+      return sendJson(res, 200, { soul: saved });
     }
 
     if (method === "GET" && pathname === "/api/audit") {
@@ -2538,7 +2589,9 @@ export function createApp(options = {}) {
         browser: caps.browser.enabled,
         fileWrite: caps.fileWrite.mode,
         allowPrivateHosts: caps.allowPrivateHosts,
-        remote: { enabled: cfg.remote.enabled }
+        remote: { enabled: cfg.remote.enabled },
+        policy: normalizePolicy(cfg.approval.policy),
+        counts: summarizePermissions(store.state)
       });
     }
 

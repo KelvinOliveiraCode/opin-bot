@@ -156,6 +156,9 @@ The relay accepts `POST /takeover { enable: true, reason? }` to hand the browser
 25. Routine triggers: besides the schedule, a routine can fire on a file change (change-watch, with a minimum interval) or on an external webhook (`POST /api/webhooks/:id`, with an optional secret). A routine with a trigger does not run on the schedule.
 26. Browser takeover: the bot hands the browser over to a human for login or captcha and takes control back afterwards. The chat action `tomada` and the `GET/POST /api/browser/takeover` routes do this; while the human is in control, the relay refuses the bot's actions. The relay starts by itself on the first click, with no manual command. The bot's window opens in Helium when it is installed, with an instructions tab, and falls back to Edge or Chrome without Helium. Handing over and releasing both leave a message in chat. To have the bot use your already-open browser, start Helium with --remote-debugging-port=9222 and fill the address under Configurações, Permissões; empty opens the bot's own window. With the port open, local programs can control the browser.
 27. Proactivity without repetition and ideas with approval: the active-mode check-in compares its content with the last one and skips when nothing changed, rotating the title and section order. Once a day at 09:10 the bot proposes two ideas from goals, tasks, news, memory and recent messages, stores them as new and runs nothing until you say pode fazer in chat. News ships with three default times: 08:00, 12:00 and 18:00.
+28. Identity and memory, Muse style: SOUL.md and MEMORY.md live in the memory folder, carry an updated date and enter the prompt. The SOUL is editable from the Identity panel, with the note to tell the user when it changes. Memory gains Facts, Preferences, Commitments and Detail Files sections, each fact with its source and date, and the consolidator ignores passwords and tokens.
+29. Permissions per connector and per web: under Configurações, Permissões, each family can be "ask for some actions" or "always ask", with counts of sites, tasks, routines, rules and pending approvals. The policy applies before auto mode and after explicit rules.
+30. News with Amei: every item has the Amei button, which stores the signal in state and enters the agent context; the per-provider usage summary is at `GET /api/usage`.
 
 ## Configuration
 
@@ -177,16 +180,16 @@ The relay accepts `POST /takeover { enable: true, reason? }` to hand the browser
 ## Verification
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs
 ~~~
 
-That is 178 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
+That is 191 fast tests, with no network and no provider. The real Pi test lives in `test/pi.test.mjs`, uses a real provider and takes about two minutes:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-The full suite is `node --test`, 182 tests when the provider is available.
+The full suite is `node --test`, 195 tests when the provider is available.
 
 ## Structure
 
