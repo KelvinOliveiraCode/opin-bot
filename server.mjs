@@ -2607,14 +2607,37 @@ export function createApp(options = {}) {
       );
       // Aviso no chat: a janela abre e o usuário precisa saber o que fazer.
       if (enable) {
+        // Sonda o navegador configurado para saber se a janela aberta é a do
+        // usuário ou a própria. Sem a porta, o relay cai na janela do bot e o
+        // usuário merece a explicação em vez de achar que o botão quebrou.
+        const attachCfg = typeof cfg.browser?.attachUrl === "string" ? cfg.browser.attachUrl.trim() : "";
+        let attachDown = false;
+        if (attachCfg) {
+          try {
+            const probe = await fetch(attachCfg.replace(/\/+$/, "") + "/json/version", { signal: AbortSignal.timeout(1500) });
+            attachDown = !probe.ok;
+            if (probe.body) await probe.body.cancel();
+          } catch {
+            attachDown = true;
+          }
+        }
+        const lines = ["O bot não age no navegador até você liberar."];
+        if (attachDown) {
+          lines.push("O seu navegador não respondeu em " + attachCfg + "; abri a janela própria do bot.");
+          lines.push("Feche e reabra o Helium pelo atalho para o bot usar o seu navegador.");
+        } else {
+          lines.push("A janela é do OPIN BOT: assuma e devolva no aviso do topo.");
+        }
         store.addMessage(
           "main",
           "assistant",
-          "Navegador aberto para você. Faça o login ou o captcha na janela do OPIN BOT; quando terminar, clique em Já fiz, liberar no aviso do topo.",
+          attachDown
+            ? "Navegador aberto na janela do bot: o seu navegador não respondeu. Faça o login ou o captcha e clique em Já fiz, liberar."
+            : "Navegador aberto para você. Faça o login ou o captcha na janela do OPIN BOT; quando terminar, clique em Já fiz, liberar no aviso do topo.",
           {
             card: {
               title: "Navegador sob seu controle",
-              lines: ["O bot não age no navegador até você liberar.", "A janela é do OPIN BOT: assuma e devolva no aviso do topo."]
+              lines
             }
           }
         );
