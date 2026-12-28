@@ -30,6 +30,7 @@ var briefTimesDraft = [];
 var newsTimesSig = "";
 var briefTimesSig = "";
 var notifPanelOpen = false;
+var activeAgentTab = "lista";
 var activeArtifactId = "";
 var artifactDetail = null;
 var artifactFile = "";
@@ -176,6 +177,111 @@ function formatDate(iso) {
     hour: "2-digit",
     minute: "2-digit"
   });
+}
+
+var DAY_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function formatClock(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+
+function formatDayMonthYear(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return pad2(d.getDate()) + "." + pad2(d.getMonth() + 1) + "." + String(d.getFullYear()).slice(-2);
+}
+
+function relativeTime(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  var diff = Date.now() - d.getTime();
+  if (diff < 0) return "";
+  var min = Math.floor(diff / 60000);
+  if (min < 1) return "Agora";
+  if (min < 60) return "Há " + min + " min";
+  var h = Math.floor(min / 60);
+  if (h < 24) return "Há " + h + " h";
+  var days = Math.floor(h / 24);
+  if (days === 1) return "Ontem";
+  if (days < 7) return "Há " + days + " dias";
+  return formatDayMonthYear(iso);
+}
+
+function dayKeyOf(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+function dayLabelOf(iso) {
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  var now = new Date();
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var that = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  var diff = Math.round((today.getTime() - that.getTime()) / 86400000);
+  if (diff === 0) return "Hoje";
+  if (diff === 1) return "Ontem";
+  if (diff < 7) return DAY_SHORT[d.getDay()];
+  return pad2(d.getDate()) + "/" + pad2(d.getMonth() + 1) + "/" + d.getFullYear();
+}
+
+// Próxima execução de uma rotina sem gatilho: primeiro horário "at" futura que
+// casa com os dias marcados (dias vazios ou completos = todos os dias).
+function routineNextDate(routine, now) {
+  if (!routine || routine.trigger) return null;
+  var m = /^(\d{1,2}):(\d{2})$/.exec(String(routine.at || "").trim());
+  if (!m) return null;
+  var days = Array.isArray(routine.days) ? routine.days : [];
+  var everyDay = !days.length || days.length >= 7;
+  for (var offset = 0; offset <= 7; offset++) {
+    var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, Number(m[1]), Number(m[2]), 0, 0);
+    if (d.getTime() <= now.getTime()) continue;
+    if (everyDay || days.indexOf(d.getDay()) !== -1) return d;
+  }
+  return null;
+}
+
+function nextRunLabel(date, now) {
+  if (!date) return "";
+  var time = date.getHours() + ":" + pad2(date.getMinutes());
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var that = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  var diff = Math.round((that.getTime() - today.getTime()) / 86400000);
+  if (diff <= 0) return "Hoje às " + time;
+  if (diff === 1) return "Amanhã às " + time;
+  return DAY_SHORT[date.getDay()] + " às " + time;
+}
+
+function routineFrequency(routine) {
+  if (!routine) return "";
+  var trigger = routine.trigger;
+  if (trigger && trigger.type === "change") return "Ao mudar o arquivo";
+  if (trigger && trigger.type === "webhook") return "Por webhook";
+  var days = Array.isArray(routine.days) ? routine.days : [];
+  if (!days.length || days.length >= 7) return "Diariamente";
+  return days.map(function (d) { return DAY_SHORT[d] || String(d); }).join(", ");
+}
+
+function reminderNextLabel(reminder, now) {
+  var d = new Date(reminder && reminder.at);
+  if (isNaN(d.getTime())) return "";
+  if (d.getTime() <= now.getTime()) return "Horário passou";
+  return nextRunLabel(d, now);
+}
+
+function lastActivityTs(kind) {
+  var entries = (state && state.activity) || [];
+  for (var i = entries.length - 1; i >= 0; i--) {
+    if (entries[i] && entries[i].kind === kind) return entries[i].ts;
+  }
+  return null;
 }
 
 function setFeedback(node, text, isError, ms) {
@@ -528,8 +634,6 @@ function renderStatus() {
     pt.classList.toggle("presence-active", active);
     pt.setAttribute("aria-pressed", active ? "true" : "false");
     pt.title = active ? "Modo ativo: o bot faz check-in a cada " + (state.presence.intervalMinutes || state.config.proactivity.intervalMinutes || 30) + " min. Clique para pausar" : "Modo ocioso: o bot não faz check-in por conta própria. Clique para ativar";
-    var label = byId("presence-label");
-    if (label) label.textContent = active ? "Ativo" : "Ocioso";
   }
 }
 
@@ -588,10 +692,16 @@ function renderChat() {
     log.appendChild(empty);
   }
 
+  var lastDayKey = "";
   messages.forEach(function (m, index) {
     var key = messageKey(m);
     var fresh = sameConv && prev.keys[index] !== key;
     keys.push(key);
+    var dayKey = dayKeyOf(m.ts);
+    if (dayKey && dayKey !== lastDayKey) {
+      log.appendChild(el("div", "chat-daysep", dayLabelOf(m.ts)));
+      lastDayKey = dayKey;
+    }
     if (m.role === "user") {
       var ub = el("div", "bubble user" + (fresh ? " enter" : ""), m.text);
       if (Array.isArray(m.attachments) && m.attachments.length) ub.appendChild(attachmentList(m.attachments));
@@ -1050,7 +1160,7 @@ function questionCard(q) {
   return card;
 }
 
-// ---------- painel de trabalho ----------
+// ---------- listas de trabalho (painel do agente) ----------
 
 function dockGoalItem(goal) {
   var li = el("li", "dock-item");
@@ -1135,16 +1245,339 @@ function renderDock() {
 
 function syncDockLayout() {
   var dock = byId("workspace-dock");
-  var toggle = byId("dock-toggle");
-  if (!dock || !toggle) return;
+  if (!dock) return;
   dock.classList.toggle("dock-collapsed", !dockOpen);
-  toggle.setAttribute("aria-expanded", dockOpen ? "true" : "false");
+  var toggle = byId("dock-toggle");
+  if (toggle) toggle.setAttribute("aria-expanded", dockOpen ? "true" : "false");
+  var railToggle = byId("rail-agent-toggle");
+  if (railToggle) railToggle.setAttribute("aria-expanded", dockOpen ? "true" : "false");
 }
 
 function toggleDock() {
   dockOpen = !dockOpen;
   syncDockLayout();
   if (dockOpen) renderDock();
+}
+
+function closeAgentPanel() {
+  if (!dockOpen) return;
+  dockOpen = false;
+  syncDockLayout();
+  try { localStorage.setItem("opin.dock", "fechado"); } catch (e) {}
+}
+
+// ---------- painel do agente ----------
+
+var AGENT_TABS = ["lista", "aprovacoes", "identidade", "caixa"];
+
+var AGENT_ICONS = {
+  bell: ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"],
+  news: ["M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2", "M18 14h-8", "M15 18h-5", "M10 6h8v4h-8V6Z"],
+  shield: ["M12 3l7 3v6c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6z", "M9 12l2.4 2.4 4-4.4"],
+  sun: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v2", "M12 20v2", "M4.9 4.9l1.4 1.4", "M17.7 17.7l1.4 1.4", "M2 12h2", "M20 12h2", "M4.9 19.1l1.4-1.4", "M17.7 6.3l1.4-1.4"],
+  pulse: ["M22 12h-4l-3 8L9 4l-3 8H2"],
+  question: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3", "M12 17h.01"],
+  globe: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M3 12h18", "M12 3c2.5 2.3 4 5.4 4 9s-1.5 6.7-4 9c-2.5-2.3-4-5.4-4-9s1.5-6.7 4-9z"],
+  check: ["M9 11l3 3 7-7", "M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"],
+  file: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6"],
+  browser: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M3 12h18"],
+  bulb: ["M9 18h6", "M10 22h4", "M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"],
+  chevron: ["M6 9l6 6 6-6"]
+};
+
+function agentIcon(name, size) {
+  var paths = AGENT_ICONS[name] || AGENT_ICONS.bell;
+  var svg = svgIcon(paths, size || 16);
+  svg.setAttribute("class", "agent-ic");
+  return svg;
+}
+
+function switchAgentTab(name) {
+  if (AGENT_TABS.indexOf(name) === -1) return;
+  activeAgentTab = name;
+  var tabs = document.querySelectorAll(".agent-tab");
+  for (var i = 0; i < tabs.length; i++) {
+    var on = tabs[i].getAttribute("data-agent-tab") === name;
+    tabs[i].classList.toggle("active", on);
+    tabs[i].setAttribute("aria-selected", on ? "true" : "false");
+  }
+  var panes = document.querySelectorAll(".agent-pane");
+  for (var j = 0; j < panes.length; j++) {
+    panes[j].classList.toggle("active", panes[j].id === "agent-pane-" + name);
+  }
+  var tabsBox = byId("agent-tabs");
+  if (tabsBox) tabsBox.style.setProperty("--agent-tab-index", String(AGENT_TABS.indexOf(name)));
+}
+
+function toggleAgentAccordion(sectionId, headId) {
+  var section = byId(sectionId);
+  var head = byId(headId);
+  if (!section || !head) return;
+  var collapsed = section.classList.toggle("collapsed");
+  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+
+function setAgentConnected(connected) {
+  var wrap = byId("agent-status");
+  if (!wrap) return;
+  wrap.classList.toggle("agent-status-off", !connected);
+  var text = byId("agent-status-text");
+  if (text) text.textContent = connected ? "Conectado" : "Reconectando...";
+}
+
+function agentApprovalIcon(kind) {
+  if (kind === "site.add") return "globe";
+  if (kind === "reminder.add") return "bell";
+  if (kind === "task.add") return "check";
+  if (kind === "browser.open" || kind === "browser.submit") return "browser";
+  if (kind === "file.write") return "file";
+  return "shield";
+}
+
+function agentApprovalImpact(a) {
+  var p = a.payload || {};
+  var target = a.target || "";
+  if (a.kind === "site.add") return "Adicionar o site" + (target ? " " + target : "") + " à lista que o bot consulta.";
+  if (a.kind === "reminder.add") return "Criar o lembrete \"" + (p.text || target || "") + "\".";
+  if (a.kind === "task.add") return "Criar a tarefa \"" + (p.text || target || "") + "\".";
+  if (a.kind === "browser.open") return "Abrir " + (target || "uma página") + " no navegador do bot.";
+  if (a.kind === "browser.submit") return "Enviar o formulário em " + (target || "uma página") + " pelo navegador do bot.";
+  if (a.kind === "file.write") return "Escrever o arquivo " + (target || "fora da memória") + ".";
+  return a.note || "Ação proposta pelo bot.";
+}
+
+function agentApprovalChip(a) {
+  var auto = a.status === "auto_aprovada" || a.status === "auto_negada";
+  if (a.status === "aprovada" || a.status === "auto_aprovada") return { label: auto ? "Permitido · auto" : "Permitido", cls: "chip-allow" };
+  if (a.status === "negada" || a.status === "auto_negada") return { label: auto ? "Negado · auto" : "Negado", cls: "chip-deny" };
+  if (a.status === "expirada") return { label: "Expirada", cls: "chip-exp" };
+  return { label: "Pendente", cls: "chip-wait" };
+}
+
+function renderAgentRoutines() {
+  var list = byId("agent-routines");
+  var title = byId("agent-routines-title");
+  if (!list || !state) return;
+  list.textContent = "";
+  var now = new Date();
+  var routines = ((state.routines) || []).filter(function (r) { return r.enabled !== false; });
+  var reminders = ((state.reminders) || []).filter(function (r) { return !r.done; });
+  var count = routines.length + reminders.length;
+  if (title) {
+    title.textContent = count === 0
+      ? "Tarefas programadas"
+      : count + (count === 1 ? " tarefa programada" : " tarefas programadas");
+  }
+  if (!count) {
+    list.appendChild(el("li", "empty", "Nada programado ainda."));
+    return;
+  }
+  routines.forEach(function (routine) {
+    var li = el("li", "agent-routine");
+    var top = el("div", "agent-routine-top");
+    top.appendChild(el("span", "agent-routine-title", routine.title || "Rotina"));
+    top.appendChild(el("span", "agent-routine-freq", routineFrequency(routine)));
+    li.appendChild(top);
+    var next = routine.trigger ? "Sem horário fixo" : nextRunLabel(routineNextDate(routine, now), now);
+    if (next) li.appendChild(el("span", "agent-routine-next", next));
+    list.appendChild(li);
+  });
+  reminders.forEach(function (reminder) {
+    var li = el("li", "agent-routine");
+    var top = el("div", "agent-routine-top");
+    top.appendChild(el("span", "agent-routine-title", reminder.text || "Lembrete"));
+    top.appendChild(el("span", "agent-routine-freq", "Uma vez"));
+    li.appendChild(top);
+    var next = reminderNextLabel(reminder, now);
+    if (next) li.appendChild(el("span", "agent-routine-next", next));
+    list.appendChild(li);
+  });
+}
+
+function renderAgentToday() {
+  var list = byId("agent-today");
+  var title = byId("agent-today-title");
+  if (!list || !state) return;
+  list.textContent = "";
+  var todayKey = dayKeyOf(new Date().toISOString());
+  var entries = ((state.activity) || []).filter(function (entry) {
+    return entry && entry.ts && dayKeyOf(entry.ts) === todayKey;
+  });
+  if (title) title.textContent = entries.length ? "Hoje · " + entries.length : "Hoje";
+  if (!entries.length) {
+    list.appendChild(el("li", "empty", "Nada registrado hoje ainda."));
+    return;
+  }
+  entries.slice(-40).reverse().forEach(function (entry) {
+    var li = el("li", "agent-today-item");
+    li.appendChild(agentIcon("check", 14));
+    li.appendChild(el("span", "agent-today-text", entry.text || ""));
+    li.appendChild(el("span", "agent-today-time", formatClock(entry.ts)));
+    list.appendChild(li);
+  });
+}
+
+function renderAgentApprovals() {
+  var list = byId("agent-approvals");
+  if (!list || !state) return;
+  list.textContent = "";
+  var approvals = state.approvals || [];
+  var history = approvals.filter(function (a) { return a.status !== "pendente"; }).slice(0, 20);
+  if (!history.length) {
+    list.appendChild(el("li", "empty", "Nenhuma decisão ainda."));
+    return;
+  }
+  history.forEach(function (a) {
+    var li = el("li", "agent-approval");
+    var head = el("div", "agent-approval-head");
+    head.appendChild(agentIcon(agentApprovalIcon(a.kind)));
+    head.appendChild(el("span", "agent-approval-title", a.label || approvalKindLabel(a.kind)));
+    var chip = agentApprovalChip(a);
+    head.appendChild(el("span", "agent-chip " + chip.cls, chip.label));
+    li.appendChild(head);
+    li.appendChild(el("p", "agent-approval-impact", agentApprovalImpact(a)));
+    var meta = el("div", "agent-approval-meta");
+    meta.appendChild(el("span", "agent-approval-time", relativeTime(a.decidedAt || a.createdAt)));
+    var more = el("button", "agent-approval-more");
+    more.type = "button";
+    more.setAttribute("aria-expanded", "false");
+    more.setAttribute("aria-label", "Ver detalhes técnicos");
+    more.appendChild(svgIcon(AGENT_ICONS.chevron, 14));
+    meta.appendChild(more);
+    li.appendChild(meta);
+    var payload = el("pre", "agent-approval-payload");
+    payload.textContent = JSON.stringify({ kind: a.kind, target: a.target || "", payload: a.payload || {}, note: a.note || "" }, null, 2);
+    payload.hidden = true;
+    more.addEventListener("click", function () {
+      payload.hidden = !payload.hidden;
+      more.setAttribute("aria-expanded", payload.hidden ? "false" : "true");
+      li.classList.toggle("open", !payload.hidden);
+    });
+    li.appendChild(payload);
+    list.appendChild(li);
+  });
+}
+
+function fillAgentGradientCard(card, label, preview, iso, onEdit) {
+  if (!card) return;
+  card.textContent = "";
+  card.appendChild(el("p", "agent-card-label", label));
+  card.appendChild(el("p", "agent-card-preview", preview));
+  var foot = el("div", "agent-card-foot");
+  var meta = el("div", "agent-card-meta");
+  meta.appendChild(el("span", "agent-card-caption", "ACESSE COM CUIDADO"));
+  meta.appendChild(el("span", "agent-card-date", iso ? formatDayMonthYear(iso) : "sem registro"));
+  foot.appendChild(meta);
+  var edit = el("button", "agent-card-edit", "Editar");
+  edit.type = "button";
+  edit.addEventListener("click", onEdit);
+  foot.appendChild(edit);
+  card.appendChild(foot);
+}
+
+function renderAgentIdentity() {
+  var box = byId("agent-identity");
+  if (!box || !state) return;
+  box.textContent = "";
+  var name = (state.bot && state.bot.name) || "OPIN BOT";
+  var row = el("div", "agent-identity-row");
+  var text = el("div", "agent-identity-text");
+  text.appendChild(el("p", "agent-identity-name", name));
+  text.appendChild(el("p", "agent-identity-sub", "Persona, tom e idioma do bot"));
+  row.appendChild(text);
+  var edit = el("button", "btn mini", "Editar");
+  edit.type = "button";
+  edit.addEventListener("click", function () {
+    switchView("config");
+    switchSettingsTab("persona");
+  });
+  row.appendChild(edit);
+  box.appendChild(row);
+
+  var persona = (state.config && state.config.persona) || {};
+  var soulPreview = persona.tone || "Sem tom definido ainda.";
+  if (persona.guidelines) soulPreview += " " + String(persona.guidelines).replace(/\s+/g, " ").trim();
+  fillAgentGradientCard(byId("agent-soul"), "SOUL", soulPreview.slice(0, 260), lastActivityTs("chat_action"), function () {
+    switchView("config");
+    switchSettingsTab("persona");
+  });
+
+  var mem = splitMemoryMarker((state.memory || {}).main || "", "").body.replace(/\s+/g, " ").trim();
+  var memPreview = mem ? mem.slice(0, 220) : "Memória vazia. O bot aprende com as conversas.";
+  fillAgentGradientCard(byId("agent-memory"), "MEMÓRIA", memPreview, state.memoryUpdatedAt || lastActivityTs("memory"), function () {
+    switchView("memoria");
+  });
+}
+
+function agentNotificationIcon(kind) {
+  if (kind === "news") return "news";
+  if (kind === "approval") return "shield";
+  if (kind === "brief" || kind === "presence") return "sun";
+  if (kind === "question") return "question";
+  if (kind === "orchestrator" || kind === "orchestrator_error") return "pulse";
+  return "bell";
+}
+
+function renderAgentInbox() {
+  var list = byId("agent-inbox");
+  if (!list || !state) return;
+  list.textContent = "";
+  var items = state.notifications || [];
+  if (!items.length) {
+    list.appendChild(el("li", "empty", "Sua caixa está limpa."));
+    return;
+  }
+  items.slice(0, 40).forEach(function (n) {
+    var li = el("li", "agent-inbox-item" + (n.read ? "" : " unread"));
+    var btn = el("button", "agent-inbox-row");
+    btn.type = "button";
+    btn.appendChild(agentIcon(agentNotificationIcon(n.kind)));
+    var col = el("span", "agent-inbox-col");
+    col.appendChild(el("span", "agent-inbox-title", n.title || n.kind || "Aviso"));
+    if (n.text) col.appendChild(el("span", "agent-inbox-preview", n.text));
+    btn.appendChild(col);
+    btn.appendChild(el("span", "agent-inbox-time", relativeTime(n.ts)));
+    btn.title = "Marcar como lida" + (n.link ? " e abrir" : "");
+    btn.addEventListener("click", function () {
+      markNotificationRead(n.id).then(function () {
+        if (n.link && byId("view-" + n.link)) switchView(n.link);
+      }).catch(function () {});
+    });
+    li.appendChild(btn);
+    list.appendChild(li);
+  });
+}
+
+// Sinalização das abas: um ponto no canto quando há pendências (aprovações)
+// ou não lidas (caixa). Contagens exatas vivem no header e nas próprias listas.
+function setAgentTabBadge(tab, count) {
+  var btn = byId("agent-tab-" + tab);
+  if (!btn) return;
+  var badge = btn.querySelector(".agent-tab-badge");
+  if (!count) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = el("span", "agent-tab-badge");
+    badge.setAttribute("aria-hidden", "true");
+    btn.appendChild(badge);
+  }
+}
+
+function renderAgentPanel() {
+  if (!byId("workspace-dock")) return;
+  var nameEl = byId("agent-name");
+  if (nameEl && state && state.bot && state.bot.name) nameEl.textContent = state.bot.name;
+  renderAgentRoutines();
+  renderAgentToday();
+  renderAgentApprovals();
+  renderAgentIdentity();
+  renderAgentInbox();
+  var pendingApprovals = ((state && state.approvals) || []).filter(function (a) { return a.status === "pendente"; }).length;
+  var unread = ((state && state.notifications) || []).filter(function (n) { return !n.read; }).length;
+  setAgentTabBadge("aprovacoes", pendingApprovals);
+  setAgentTabBadge("caixa", unread);
 }
 
 // ---------- conversas (drawer) ----------
@@ -1360,8 +1793,22 @@ function renderNews() {
     if (item.publishedAt) metaParts.push(formatDate(item.publishedAt));
     if (metaParts.length) li.appendChild(el("p", "news-meta", metaParts.join(" · ")));
     if (item.summary) li.appendChild(el("p", "news-summary", item.summary));
+    var actions = el("div", "goal-actions");
+    var talk = el("button", "btn mini", "Conversar");
+    talk.type = "button";
+    talk.addEventListener("click", function () {
+      var input = byId("chat-input");
+      if (!input) return;
+      var summary = String(item.summary || "").replace(/\s+/g, " ").trim().slice(0, 160);
+      var line = "Quero discutir esta notícia: \"" + (item.title || "(sem título)") + "\"." + (summary ? " Resumo: " + summary : "") + " Me dê contexto e próximos passos.";
+      input.value = line;
+      autosize(input);
+      updateSendState();
+      switchView("conversa");
+      input.focus();
+    });
+    actions.appendChild(talk);
     if (item.id) {
-      var actions = el("div", "goal-actions");
       if (savedIds[item.id]) {
         actions.appendChild(el("span", "news-meta", "Salva"));
       } else {
@@ -1374,8 +1821,8 @@ function renderNews() {
       hide.type = "button";
       hide.addEventListener("click", function () { curateNews(item.id, "hide"); });
       actions.appendChild(hide);
-      li.appendChild(actions);
     }
+    li.appendChild(actions);
     list.appendChild(li);
   });
   renderFeeds();
@@ -1530,20 +1977,40 @@ function deleteGoal(id) {
     });
 }
 
+function goalStatusChip(status) {
+  if (status === "feita") return { label: "Concluída", cls: "chip-allow" };
+  if (status === "arquivada") return { label: "Arquivada", cls: "chip-exp" };
+  return { label: "Em andamento", cls: "chip-wait" };
+}
+
+function goalLiveLine(goal) {
+  if (goal.detail) return String(goal.detail).replace(/\s+/g, " ").trim();
+  if (goal.status === "feita") return "Concluída.";
+  var pct = Math.max(0, Math.min(100, goal.progress || 0));
+  if (pct > 0) return pct + "% do caminho andado.";
+  return "Ainda sem progresso registrado.";
+}
+
 function goalItem(goal, group) {
   var li = el("li", "goal-item");
   var head = el("div", "goal-head");
-  head.appendChild(el("span", null, goal.title || "(sem título)"));
-  head.appendChild(el("span", "goal-pct", (goal.progress || 0) + "%"));
+  head.appendChild(el("span", "goal-title-text", goal.title || "(sem título)"));
+  var chip = goalStatusChip(goal.status);
+  head.appendChild(el("span", "agent-chip " + chip.cls, chip.label));
   li.appendChild(head);
-  if (goal.detail) li.appendChild(el("p", "goal-detail", goal.detail));
+  var live = el("p", "goal-live", goalLiveLine(goal));
+  if (goal.detail) live.title = String(goal.detail);
+  li.appendChild(live);
 
   if (group !== "arquivada") {
+    var barRow = el("div", "goal-bar-row");
     var bar = el("div", "progress");
     var fill = el("span");
     fill.style.width = Math.max(0, Math.min(100, goal.progress || 0)) + "%";
     bar.appendChild(fill);
-    li.appendChild(bar);
+    barRow.appendChild(bar);
+    barRow.appendChild(el("span", "goal-pct", (goal.progress || 0) + "%"));
+    li.appendChild(barRow);
   }
 
   var actions = el("div", "goal-actions");
@@ -1588,9 +2055,21 @@ function renderGoals() {
   archived.forEach(function (g) { archivedList.appendChild(goalItem(g, "arquivada")); });
 }
 
+function ideaContractLine(idea) {
+  if (idea.status === "aceita") return "Você aceitou. Fica registrada como decisão; o bot não executa nada por conta própria.";
+  if (idea.status === "dispensada") return "Você dispensou. O bot não traz de volta sem você pedir.";
+  return "Sugestão do bot. Nada acontece até você aceitar ou dispensar.";
+}
+
 function ideaItem(idea, isNew) {
   var li = el("li", "idea-item");
-  li.appendChild(el("p", "idea-text", idea.text || ""));
+  var head = el("div", "idea-head");
+  head.appendChild(agentIcon("bulb", 18));
+  head.appendChild(el("p", "idea-text", idea.text || ""));
+  li.appendChild(head);
+  var statusLabel = idea.status === "aceita" ? "aceita" : idea.status === "dispensada" ? "dispensada" : "nova";
+  li.appendChild(el("p", "idea-meta", "Ideia " + statusLabel + (idea.createdAt ? " · " + formatDayMonthYear(idea.createdAt) : "")));
+  li.appendChild(el("p", "idea-contract", ideaContractLine(idea)));
   if (isNew) {
     var actions = el("div", "idea-actions");
     var accept = el("button", "btn mini", "Aceitar");
@@ -1610,8 +2089,6 @@ function ideaItem(idea, isNew) {
     actions.appendChild(accept);
     actions.appendChild(dismiss);
     li.appendChild(actions);
-  } else {
-    li.appendChild(el("p", "news-meta", idea.status === "aceita" ? "Aceita" : "Dispensada"));
   }
   return li;
 }
@@ -3550,6 +4027,7 @@ function render() {
   renderChat();
   renderQuestions();
   renderDock();
+  renderAgentPanel();
   renderHandoff();
   renderThreads();
   renderNews();
@@ -3578,6 +4056,7 @@ function connectEvents() {
   var url = "/api/events" + (remoteToken ? "?token=" + encodeURIComponent(remoteToken) : "");
   var source = new EventSource(url);
   eventSource = source;
+  setAgentConnected(true);
 
   source.addEventListener("state", function (ev) {
     try {
@@ -3635,6 +4114,7 @@ function connectEvents() {
   source.onerror = function () {
     source.close();
     if (eventSource === source) eventSource = null;
+    setAgentConnected(false);
     scheduleReconnect();
   };
 }
@@ -3814,7 +4294,7 @@ function setup() {
     }
   });
 
-  // painel de trabalho
+  // listas de trabalho (painel do agente)
   dockOpen = true;
   try {
     if (localStorage.getItem("opin.dock") === "fechado") dockOpen = false;
@@ -3824,6 +4304,57 @@ function setup() {
     toggleDock();
     try { localStorage.setItem("opin.dock", dockOpen ? "aberto" : "fechado"); } catch (e) {}
   });
+
+  // painel do agente
+  var agentClose = byId("agent-close");
+  if (agentClose) agentClose.addEventListener("click", closeAgentPanel);
+  var railAgent = byId("rail-agent-toggle");
+  if (railAgent) railAgent.addEventListener("click", function () {
+    if (activeView !== "conversa") {
+      switchView("conversa");
+      if (!dockOpen) {
+        dockOpen = true;
+        syncDockLayout();
+        try { localStorage.setItem("opin.dock", "aberto"); } catch (e) {}
+      }
+      return;
+    }
+    toggleDock();
+    try { localStorage.setItem("opin.dock", dockOpen ? "aberto" : "fechado"); } catch (e) {}
+  });
+  var agentTabBtns = document.querySelectorAll(".agent-tab");
+  for (var agentTabIdx = 0; agentTabIdx < agentTabBtns.length; agentTabIdx++) {
+    (function (tab) {
+      tab.addEventListener("click", function () { switchAgentTab(tab.getAttribute("data-agent-tab")); });
+      tab.addEventListener("keydown", function (ev) {
+        if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+        var idx = AGENT_TABS.indexOf(tab.getAttribute("data-agent-tab"));
+        if (idx === -1) return;
+        var nextIdx = ev.key === "ArrowRight" ? (idx + 1) % AGENT_TABS.length : (idx - 1 + AGENT_TABS.length) % AGENT_TABS.length;
+        ev.preventDefault();
+        var target = byId("agent-tab-" + AGENT_TABS[nextIdx]);
+        if (target) {
+          target.focus();
+          switchAgentTab(AGENT_TABS[nextIdx]);
+        }
+      });
+    })(agentTabBtns[agentTabIdx]);
+  }
+  var routinesAccToggle = byId("agent-routines-toggle");
+  if (routinesAccToggle) {
+    routinesAccToggle.addEventListener("click", function () { toggleAgentAccordion("agent-routines-acc", "agent-routines-toggle"); });
+  }
+  var todayAccToggle = byId("agent-today-toggle");
+  if (todayAccToggle) {
+    todayAccToggle.addEventListener("click", function () { toggleAgentAccordion("agent-today-acc", "agent-today-toggle"); });
+  }
+  var routinesAllLink = byId("agent-routines-all");
+  if (routinesAllLink) {
+    routinesAllLink.addEventListener("click", function () {
+      switchView("config");
+      switchSettingsTab("rotinas");
+    });
+  }
 
   // memória
   byId("memory-save").addEventListener("click", function () {
@@ -4603,6 +5134,7 @@ if (document.readyState === "loading") {
 }
 
 var takeoverState = { on: false, reason: "" };
+var takeoverRelayOnline = true;
 
 function renderTakeover() {
   var btn = byId("browser-takeover-btn");
@@ -4614,7 +5146,10 @@ function renderTakeover() {
     "aria-label",
     on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha"
   );
-  btn.title = on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha";
+  btn.classList.toggle("relay-off", !takeoverRelayOnline);
+  btn.title = !takeoverRelayOnline
+    ? "Relay do navegador fora do ar. Inicie com: node scripts/browser-relay.mjs"
+    : on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha";
   banner.hidden = !on;
   byId("browser-takeover-title").textContent = on ? "Navegador entregue ao humano" : "Navegador liberado para o bot";
   byId("browser-takeover-detail").textContent = on
@@ -4626,10 +5161,12 @@ function refreshTakeover() {
   return api("/api/browser/takeover")
     .then(function (out) {
       takeoverState = out || { on: false, reason: "" };
+      takeoverRelayOnline = true;
       renderTakeover();
     })
     .catch(function () {
       takeoverState = { on: false, reason: "" };
+      takeoverRelayOnline = false;
       renderTakeover();
     });
 }
@@ -4638,6 +5175,7 @@ function applyTakeover(enable, reason) {
   return postJSON("/api/browser/takeover", { enable: enable === true, reason: String(reason || "") })
     .then(function (out) {
       takeoverState = out || takeoverState;
+      takeoverRelayOnline = true;
       renderTakeover();
       return out;
     })

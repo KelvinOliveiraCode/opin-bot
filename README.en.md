@@ -83,7 +83,7 @@ Actions the chat understands today:
 | `noticias_buscar` | `consulta`, `interesses` | Triggers a news fetch right now |
 | `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover` | `nome`, `url`, `proposito` or reference | Manages news sources and registered sites |
 | `pesquisa` | `consulta` | Starts a background web research job and delivers the report |
-| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Creates items in the panels and the work dock |
+| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Creates items in the panels and the agent panel |
 | `rotina` | `titulo`, `instrucao`, `horario`, `dias` | Creates a scheduled routine (days 0 to 6, 0 is Sunday) |
 | `memoria` | `principal`, `temporaria`, `esquecer` | Rewrites memory or removes lines by term |
 | `memoria_compartilhada` | `ativo` | Switches memory between shared with Pi and private to OPIN BOT |

@@ -324,6 +324,22 @@ const APPROVAL_KINDS = ["site.add", "reminder.add", "task.add", "browser.open", 
 // navegador e escrita em disco continuam exigindo aprovação.
 const LOW_RISK_APPROVAL_KINDS = new Set(["site.add", "reminder.add", "task.add"]);
 
+// Quando o relay do navegador está fora do ar o fetch do Node devolve "fetch
+// failed" cru. A interface mostra isso como se fosse um bug; aqui vira a
+// mensagem honesta em pt-BR com o comando para ligar o relay.
+function relayErrorMessage(err) {
+  const msg = String((err && err.message) || err);
+  const code = err && (err.code || (err.cause && err.cause.code));
+  const unreachable =
+    code === "ECONNREFUSED" ||
+    code === "EHOSTUNREACH" ||
+    code === "ETIMEDOUT" ||
+    /fetch failed|network/i.test(msg);
+  return unreachable
+    ? "O relay do navegador não está no ar. Inicie com: node scripts/browser-relay.mjs"
+    : msg;
+}
+
 export function createApp(options = {}) {
   const rootDir = options.rootDir || __dirname;
   const configPath = options.configPath || path.join(rootDir, "config.json");
@@ -2326,7 +2342,7 @@ export function createApp(options = {}) {
     try {
       return sendJson(res, 200, await getTakeoverRelay().takeoverStatus());
     } catch (err) {
-      return sendJson(res, 502, { error: String(err?.message || err) });
+      return sendJson(res, 503, { error: relayErrorMessage(err) });
     }
   }
 
@@ -2344,7 +2360,7 @@ export function createApp(options = {}) {
       broadcastState();
       return sendJson(res, 200, out);
     } catch (err) {
-      return sendJson(res, 502, { error: String(err?.message || err) });
+      return sendJson(res, 503, { error: relayErrorMessage(err) });
     }
   }
 

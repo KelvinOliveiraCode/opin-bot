@@ -83,7 +83,7 @@ Ações que o chat entende hoje:
 | `noticias_buscar` | `consulta`, `interesses` | Dispara uma busca de notícias agora |
 | `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover` | `nome`, `url`, `proposito` ou referência | Gerencia fontes de notícias e sites cadastrados |
 | `pesquisa` | `consulta` | Inicia uma pesquisa web em background e entrega o relatório |
-| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Cria itens no painel e no painel de trabalho |
+| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Cria itens no painel e no painel do agente |
 | `rotina` | `titulo`, `instrucao`, `horario`, `dias` | Cria uma rotina agendada (dias 0 a 6, 0 é domingo) |
 | `memoria` | `principal`, `temporaria`, `esquecer` | Reescreve a memória ou remove linhas por termo |
 | `memoria_compartilhada` | `ativo` | Alterna memória compartilhada com o Pi ou privada do OPIN BOT |
