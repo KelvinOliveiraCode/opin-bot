@@ -98,8 +98,14 @@ function browserCandidates() {
   const pf = process.env.ProgramFiles || "C:\\Program Files";
   const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const local = process.env.LOCALAPPDATA || "";
+  // Helium primeiro: é o navegador do usuário, então a janela do bot abre nele.
+  // Sem Helium instalado, cai para Edge e depois Chrome.
   return [
     envExe,
+    local ? path.join(local, "imput", "Helium", "Application", "chrome.exe") : "",
+    local ? path.join(local, "Helium", "Application", "chrome.exe") : "",
+    path.join(pf, "Helium", "Application", "chrome.exe"),
+    path.join(pf86, "Helium", "Application", "chrome.exe"),
     path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
     path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
     path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
@@ -191,7 +197,7 @@ async function launchBrowser(visible = launchVisible) {
   launchVisible = Boolean(visible);
   const exe = browserCandidates().find((candidate) => existsSync(candidate));
   if (!exe) {
-    throw relayError("Nenhum navegador Edge ou Chrome encontrado. Instale o Edge ou defina OPIN_BROWSER_EXE.", 503);
+    throw relayError("Nenhum navegador Helium, Edge ou Chrome encontrado. Instale o Helium ou defina OPIN_BROWSER_EXE.", 503);
   }
 
   const profileDir = path.join(ROOT, "data", "browser-profile", profileName);
