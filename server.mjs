@@ -50,7 +50,6 @@ import {
   buildPersona,
   buildMemoryPrompt
 } from "./lib/prompts.mjs";
-import { CHAT_ACTION_TOOLS } from "./lib/tool-definitions.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
