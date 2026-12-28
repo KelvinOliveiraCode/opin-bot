@@ -11,6 +11,20 @@ $zip = Join-Path $dist "OPIN-BOT-windows.zip"
 $exe = Join-Path $root "OPIN BOT.exe"
 $stage = Join-Path $env:TEMP ("opin-bot-release-" + [Guid]::NewGuid().ToString("N"))
 
+# Trava contra dois empacotamentos ao mesmo tempo: o zip e unico e o tar falha
+# se outro build o estiver escrevendo. Lock de pid morto e ignorado.
+$lockFile = Join-Path $root ".package.lock"
+if (Test-Path -LiteralPath $lockFile) {
+  $holderText = Get-Content -LiteralPath $lockFile -ErrorAction SilentlyContinue | Select-Object -First 1
+  $holderPid = 0
+  if ([int]::TryParse([string]$holderText, [ref]$holderPid)) {
+    $alive = $false
+    try { $null = Get-Process -Id $holderPid -ErrorAction Stop; $alive = $true } catch { $alive = $false }
+    if ($alive) { throw "Outro package-release.ps1 ainda esta rodando (pid $holderPid). Aguarde terminar antes de empacotar de novo." }
+  }
+}
+Set-Content -LiteralPath $lockFile -Value $PID
+
 $buildLauncher = Join-Path $PSScriptRoot "build-launcher.ps1"
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "launcher\OpinBotLauncher.cs")) {
   & $buildLauncher
@@ -133,4 +147,5 @@ try {
   Write-Output ("Pi embutido: {0}" -f $piSource)
 } finally {
   if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+  Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
 }
