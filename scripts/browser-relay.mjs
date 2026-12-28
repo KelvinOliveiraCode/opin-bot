@@ -140,7 +140,6 @@ let launchVisible = false;
 // instância dele e não lança outra. botWindowId guarda a janela do bot.
 let attachUrl = String(opts.attach || "").trim() || configuredAttach();
 let attached = false;
-let botWindowId = "";
 const takeover = { on: false, reason: "", since: 0 };
 let takeoverTabId = "";
 
@@ -190,7 +189,6 @@ function stopBrowser() {
   browserPort = 0;
   takeoverTabId = "";
   attached = false;
-  botWindowId = "";
   if (!child || child.exitCode !== null) return;
   try {
     if (process.platform === "win32") {
@@ -603,11 +601,11 @@ async function openUrl(url) {
   const cdp = cdpClient(ws);
   let targetId = "";
   try {
-    const params = { url, background: false };
-    if (attached && !botWindowId) params.newWindow = true;
-    const created = await cdp.send("Target.createTarget", params);
+    // Anexado ao navegador do usuário, a aba nasce na janela atual. Sem
+    // newWindow: nada de janela nova ao fundo. Grupo nativo de abas não é
+    // scriptável via CDP sem extensão; a aba fica identificada pelo título.
+    const created = await cdp.send("Target.createTarget", { url, background: false });
     targetId = created && typeof created.targetId === "string" ? created.targetId : "";
-    if (attached && !botWindowId && targetId) botWindowId = targetId;
   } finally {
     cdp.close();
   }
