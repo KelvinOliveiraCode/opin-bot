@@ -1183,11 +1183,26 @@ export function createApp(options = {}) {
           });
           const resultText = String(result?.text || "").trim();
           if (!resultText) {
-            lastError = new Error("o modelo " + target.model + " devolveu resposta vazia");
+            const diag = String(client.lastErrorText || "")
+              .trim()
+              .slice(0, 240) ||
+              String(client.lastStderr || "")
+                .trim()
+                .split(/\r?\n/)
+                .filter((line) => /error|401|403|429|invalid|unauthor|quota/i.test(line))
+                .slice(-2)
+                .join(" ")
+                .slice(0, 240);
+            lastError = new Error(
+              "o modelo " + target.model + " (" + target.provider + ") devolveu resposta vazia" + (diag ? ": " + diag : "")
+            );
             recordModelUsage({ role: "chat", ...target, result, ok: false, note: target.source });
             resetPi();
             if (i < attempts.length - 1) {
-              logActivity("model_fallback", `Modelo ${target.model} respondeu vazio; tentando ${attempts[i + 1].model}`);
+              logActivity(
+                "model_fallback",
+                `Modelo ${target.model} (${target.provider}) respondeu vazio${diag ? " [" + diag.slice(0, 120) + "]" : ""}; tentando ${attempts[i + 1].model}`
+              );
               broadcastState();
               continue;
             }
