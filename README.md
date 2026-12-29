@@ -91,7 +91,7 @@ Ações que o chat entende hoje:
 | `briefing` | `ativo`, `horario` | Ajusta o brief diário |
 | `pagina` | `url` | Lê uma página http ou https e guarda o texto como artefato |
 | `navegador` | `url` | Abre uma aba no navegador do usuário (CDP, extensão do browse ou janela do bot) |
-| `abas` | `modo`, `grupo`, `manter_grupo` | Lista as abas do bot ou fecha, mantendo o grupo informado |
+| `abas` | `modo`, `tab`, `id`, `ids`, `grupo`, `manter_grupo`, `url`, `expressao`, `seletor`, `texto` | Controla as abas: lista, fecha (por id ou por grupo), navega, executa JavaScript, lê, clica, digita ou tira foto |
 | `comando` | `texto`, `cwd`, `timeout` | Executa um comando no shell do computador; saída longa vira artefato |
 | `arquivo` | `modo`, `caminho`, `conteudo` | Lê, escreve, anexa, lista ou apaga arquivos e pastas |
 | `conversa` | `modo`, `id`, `titulo`, `status` | Lista, cria, renomeia, apaga ou muda o status das conversas |
@@ -192,16 +192,16 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs test/agente.test.mjs test/abas-controle.test.mjs
 ~~~
 
-São 208 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 209 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 212 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 213 testes quando o provider está disponível.
 
 ## Estrutura
 

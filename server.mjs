@@ -25,7 +25,7 @@ import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelKeyExists, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
 import { effectiveSandbox, safeFetchText, sandboxCapabilities } from "./lib/sandbox.mjs";
-import { closeTabs, listTabs } from "./lib/tabs.mjs";
+import { closeTabs, evalTab, listTabs, navigateTab, screenshotTab } from "./lib/tabs.mjs";
 import { fileOperation, runCommand } from "./lib/agente.mjs";
 import { runResearch } from "./lib/research.mjs";
 import {
@@ -929,20 +929,29 @@ export function createApp(options = {}) {
         } else if (acao === "abas") {
           const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
           const grupo = pickText(raw.grupo, 60);
+          const tabId = pickText(raw.tab || raw.id, 60) || (Number.isFinite(Number(raw.tab)) ? String(raw.tab) : "");
           const list = await listTabs();
           if (!list.ok) throw new Error(list.error || "não consegui listar as abas");
           if (modo === "listar") {
             const resumo = list.tabs
-              .map((tab) => (tab.group ? "[" + tab.group + "] " : "") + (tab.title || tab.url || String(tab.id)))
+              .map((tab) => (tab.group ? "[" + tab.group + "] " : "") + (tab.title || tab.url || String(tab.id)) + " (" + tab.id + ")")
               .join(" · ")
-              .slice(0, 300);
+              .slice(0, 400);
             push(acao, "Abas do navegador", true, resumo || "nenhuma aba do bot");
           } else if (modo === "fechar") {
-            const manter = raw.manter_grupo !== false;
+            const explicit = Array.isArray(raw.ids)
+              ? raw.ids.map((id) => String(id)).filter(Boolean)
+              : tabId
+                ? [tabId]
+                : [];
             let alvo;
-            if (grupo && manter) alvo = list.tabs.filter((tab) => tab.group !== grupo);
+            if (explicit.length) alvo = list.tabs.filter((tab) => explicit.includes(String(tab.id)));
+            else if (grupo && raw.manter_grupo !== false) alvo = list.tabs.filter((tab) => tab.group !== grupo);
             else if (grupo) alvo = list.tabs.filter((tab) => tab.group === grupo);
             else alvo = list.tabs.filter((tab) => !tab.group);
+            if (!explicit.length && grupo && raw.manter_grupo === false) {
+              // Fecha o grupo informado inteiro.
+            }
             const res = await closeTabs(alvo.map((tab) => tab.id));
             if (!res.ok) throw new Error(res.error || "não consegui fechar as abas");
             push(
@@ -951,8 +960,57 @@ export function createApp(options = {}) {
               true,
               res.closed + " fechada(s) · mantidas " + (list.tabs.length - res.closed)
             );
+          } else if (modo === "navegar") {
+            const url = pickText(raw.url || raw.endereco, 2000);
+            if (!tabId) throw new Error("informe tab");
+            if (!url) throw new Error("informe url");
+            const out = await navigateTab(tabId, url);
+            if (!out.ok) throw new Error(out.error || "não consegui navegar");
+            const info = out.info || {};
+            push(acao, "Aba navegou", true, (info.title || info.url || url).slice(0, 200));
+          } else if (modo === "executar") {
+            const expr = typeof raw.expressao === "string" ? raw.expressao : typeof raw.script === "string" ? raw.script : "";
+            if (!tabId) throw new Error("informe tab");
+            if (!expr.trim()) throw new Error("informe expressao");
+            const out = await evalTab(tabId, expr);
+            if (!out.ok) throw new Error(out.error || "falha ao executar");
+            const val = typeof out.value === "string" ? out.value : JSON.stringify(out.value);
+            push(acao, "Aba executou", true, (val || "(vazio)").replace(/\s+/g, " ").slice(0, 400));
+          } else if (modo === "ler") {
+            if (!tabId) throw new Error("informe tab");
+            const out = await evalTab(tabId, "document.title + '\\n' + document.body.innerText.slice(0, 4000)");
+            if (!out.ok) throw new Error(out.error || "falha ao ler");
+            const val = typeof out.value === "string" ? out.value : JSON.stringify(out.value);
+            push(acao, "Aba lida", true, (val || "(vazio)").replace(/\s+/g, " ").slice(0, 400));
+          } else if (modo === "clicar") {
+            if (!tabId) throw new Error("informe tab");
+            const sel = pickText(raw.seletor || raw.selector, 500);
+            if (!sel) throw new Error("informe seletor");
+            const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return { ok: false, erro: "elemento nao encontrado" }; el.scrollIntoView({ block: "center" }); el.click(); return { ok: true, tag: el.tagName }; })()`;
+            const out = await evalTab(tabId, expr);
+            if (!out.ok) throw new Error(out.error || "falha ao clicar");
+            const v = out.value || {};
+            if (v.ok === false) throw new Error(v.erro || "elemento não encontrado");
+            push(acao, "Aba clicou", true, sel);
+          } else if (modo === "digitar") {
+            if (!tabId) throw new Error("informe tab");
+            const sel = pickText(raw.seletor || raw.selector, 500);
+            if (!sel) throw new Error("informe seletor");
+            const texto = typeof raw.texto === "string" ? raw.texto : raw.texto !== undefined ? String(raw.texto) : "";
+            const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return { ok: false, erro: "elemento nao encontrado" }; el.focus(); if ("value" in el) el.value = ${JSON.stringify(texto)}; else el.textContent = ${JSON.stringify(texto)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return { ok: true }; })()`;
+            const out = await evalTab(tabId, expr);
+            if (!out.ok) throw new Error(out.error || "falha ao digitar");
+            const v = out.value || {};
+            if (v.ok === false) throw new Error(v.erro || "elemento não encontrado");
+            push(acao, "Aba digitou", true, sel + " · " + texto.slice(0, 80));
+          } else if (modo === "foto") {
+            if (!tabId) throw new Error("informe tab");
+            const out = await screenshotTab(tabId);
+            if (!out.ok) throw new Error(out.error || "falha ao tirar foto");
+            const p = out.info && out.info.path ? out.info.path : "";
+            push(acao, "Foto da aba", true, p || "capturada");
           } else {
-            throw new Error("modo inválido: use listar ou fechar");
+            throw new Error("modo inválido: use listar, fechar, navegar, executar, ler, clicar, digitar ou foto");
           }
         } else if (acao === "comando") {
           const texto = pickText(raw.texto || raw.comando || raw.command, 2000);
