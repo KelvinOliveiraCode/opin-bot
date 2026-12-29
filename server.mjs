@@ -910,6 +910,19 @@ export function createApp(options = {}) {
             conversationId
           });
           push(acao, "Página lida", true, (title + " · " + (text.slice(0, 180) || "sem texto")).slice(0, 240));
+        } else if (acao === "navegador") {
+          const target = pickText(raw.url || raw.endereco, 2000);
+          if (!target) throw new Error("endereço da página vazio");
+          const caps = sandboxCapabilities(cfg.sandbox);
+          if (!caps.browser.enabled) throw new Error("navegador desligado nas permissões");
+          const up = await ensureRelayUp();
+          if (!up) throw new Error("o relay do navegador não subiu; verifique Configurações, Permissões");
+          try {
+            const opened = await getBrowserRelay().open(target);
+            push(acao, "Aberto no navegador", true, target + " · aba " + opened.tabId);
+          } catch (err) {
+            throw new Error(String(err?.message || err));
+          }
         } else if (acao === "feed_adicionar") {
           const feed = store.addFeed({ name: pickText(raw.nome, 80), url: pickText(raw.url, 500) });
           broadcastState();
@@ -2956,11 +2969,15 @@ export function createApp(options = {}) {
     if (method === "POST" && pathname === "/api/chat/stop") {
       chatStopRequested = true;
       const target = pi;
+      const conversationId = piConversationId || "main";
       pi = null;
       piConversationId = null;
       piModelKey = null;
-      await stopPiInstance(target);
-      return sendJson(res, 200, { ok: true });
+      // Responde já e derruba o processo em segundo plano: a interface não deve
+      // esperar o encerramento para limpar o botão e o raciocínio.
+      broadcast("chat_reset", { conversationId });
+      void stopPiInstance(target);
+      return sendJson(res, 200, { ok: true, conversationId });
     }
 
     if (method === "POST" && pathname === "/api/chat") {

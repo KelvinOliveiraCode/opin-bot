@@ -4384,15 +4384,19 @@ function setup() {
       if (stopBtn.disabled) return;
       stopBtn.disabled = true;
       stopBtn.classList.add("stopping");
+      // Limpa já o que está na tela: botão, bolha em streaming e raciocínio.
+      renderStopButton(false);
+      delete pending[activeConversationId];
+      liveReasoning = {};
+      renderChat();
+      setFeedback(byId("chat-feedback"), "Interrompendo a geração.", false, 4000);
       api("/api/chat/stop", { method: "POST" })
         .then(function () {
-          setFeedback(byId("chat-feedback"), "Interrompendo a geração.", false, 4000);
-          setTimeout(function () { refreshState(); }, 400);
+          setTimeout(function () { refreshState(); }, 600);
         })
         .catch(function (err) {
           setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao interromper", true, 5000);
-          stopBtn.disabled = false;
-          stopBtn.classList.remove("stopping");
+          refreshState();
         });
     });
   }

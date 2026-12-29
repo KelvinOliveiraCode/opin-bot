@@ -81,7 +81,8 @@ test("stop interrompe a rodada e grava a mensagem de interrupcao", async () => {
 
     const stop = await fetch(`${addr.url}/api/chat/stop`, { method: "POST" });
     assert.equal(stop.status, 200);
-    assert.deepEqual(await stop.json(), { ok: true });
+    const stopBody = await stop.json();
+    assert.equal(stopBody.ok, true);
 
     const stopped = await waitFor(async () => {
       const s = await (await fetch(`${addr.url}/api/state`)).json();

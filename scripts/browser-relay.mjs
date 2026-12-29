@@ -901,6 +901,8 @@ const server = http.createServer(async (req, res) => {
       if (route === "/open") {
         const target = validateHttpUrl(body.url);
         const tabId = await openUrl(target);
+        // Traz a aba aberta para a frente: o usuário acompanha o bot trabalhando.
+        await activateTarget(tabId);
         return sendJson(res, 200, { tabId });
       }
 
