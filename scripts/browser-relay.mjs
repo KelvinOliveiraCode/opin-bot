@@ -84,6 +84,17 @@ function configuredAttach() {
   return "";
 }
 
+// Janela própria do bot quando o navegador do usuário não está com a porta:
+// ligado por padrão, desligável em Configurações (browser.ownFallback).
+function cfgOwnFallback() {
+  try {
+    const cfg = JSON.parse(readFileSync(path.join(ROOT, "config.json"), "utf8"));
+    return !(cfg && cfg.browser && cfg.browser.ownFallback === false);
+  } catch {
+    return true;
+  }
+}
+
 const opts = parseArgs(process.argv.slice(2));
 if (opts.help) {
   console.log("Uso: node scripts/browser-relay.mjs [--port 19989] [--visible] [--profile main]");
@@ -346,19 +357,82 @@ async function tryAttach() {
   return true;
 }
 
+let lastBrowserMode = "";
+
 async function ensureBrowser() {
-  if (await tryAttach()) return browserPort;
-  // Com o navegador do usuário configurado, não abre uma instância própria:
-  // uma janela extra ao fundo é pior do que a mensagem clara de indisponível.
-  if (attachUrl) {
-    throw relayError("O navegador configurado em " + attachUrl + " não respondeu. Abra-o com a porta de depuração ou limpe o campo em Configurações.", 503);
+  if (await tryAttach()) {
+    lastBrowserMode = "attach";
+    return browserPort;
   }
-  if (browserChild && browserChild.exitCode === null && browserPort > 0) return browserPort;
-  if (browserLaunch) return browserLaunch;
+  // Navegador do usuário configurado mas sem a porta: tenta abrir ele mesmo
+  // com a flag. Se já houver uma instância comum rodando, o pedido é entregue
+  // a ela e a porta continua fechada; nesse caso abre uma janela do bot.
+  if (attachUrl) {
+    const exe = browserCandidates().find((candidate) => existsSync(candidate));
+    if (exe) {
+      const port = Number(new URL(attachUrl).port || 9222);
+      try {
+        const child = spawn(exe, [`--remote-debugging-port=${port}`, "about:blank"], {
+          stdio: "ignore",
+          windowsHide: false,
+          detached: true,
+        });
+        child.unref();
+      } catch {
+        // sem exe: cai para a janela do bot.
+      }
+      for (let i = 0; i < 20; i++) {
+        const up = await attachProbe();
+        if (up) {
+          attached = true;
+          browserChild = null;
+          browserPort = up;
+          launchVisible = true;
+          lastBrowserMode = "attach";
+          return browserPort;
+        }
+        await sleep(150);
+      }
+    }
+    // Sem porta de depuração: abre a janela do bot, visível, para a ação não
+    // morrer. O usuário vê e pode logar nela; a mensagem explica o motivo.
+    if (cfgOwnFallback()) {
+      if (browserChild && browserChild.exitCode === null && browserPort > 0) {
+        lastBrowserMode = "own";
+        return browserPort;
+      }
+      if (browserLaunch) {
+        const port = await browserLaunch;
+        lastBrowserMode = "own";
+        return port;
+      }
+      browserLaunch = launchBrowser(true).finally(() => {
+        browserLaunch = null;
+      });
+      const port = await browserLaunch;
+      lastBrowserMode = "own";
+      return port;
+    }
+    throw relayError(
+      "O navegador configurado em " + attachUrl + " não respondeu. Feche-o por completo e abra pelo atalho com a porta de depuração.",
+      503,
+    );
+  }
+  if (browserChild && browserChild.exitCode === null && browserPort > 0) {
+    lastBrowserMode = "own";
+    return browserPort;
+  }
+  if (browserLaunch) {
+    const port = await browserLaunch;
+    lastBrowserMode = "own";
+    return port;
+  }
   browserLaunch = launchBrowser().finally(() => {
     browserLaunch = null;
   });
-  return browserLaunch;
+  const port = await browserLaunch;
+  lastBrowserMode = "own";
+  return port;
 }
 
 function openWebSocket(url, timeoutMs = CDP_TIMEOUT_MS) {
@@ -903,7 +977,11 @@ const server = http.createServer(async (req, res) => {
         const tabId = await openUrl(target);
         // Traz a aba aberta para a frente: o usuário acompanha o bot trabalhando.
         await activateTarget(tabId);
-        return sendJson(res, 200, { tabId });
+        const note =
+          lastBrowserMode === "own" && attachUrl
+            ? "Abri uma janela do OPIN BOT porque o seu navegador configurado não estava com a porta de depuração aberta. Para usar o seu, feche-o por completo e abra pelo atalho."
+            : "";
+        return sendJson(res, 200, { tabId, mode: lastBrowserMode || "own", note });
       }
 
       const tabId = requireTabId(body.tabId);

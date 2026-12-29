@@ -80,9 +80,6 @@
           <button type="button" class="icon-btn dock-toggle" id="dock-toggle" aria-label="Painel do agente" aria-expanded="true" aria-controls="workspace-dock" title="Painel do agente">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
           </button>
-          <button type="button" class="icon-btn" id="handoff-toggle" aria-label="Detalhes e handoff da conversa" aria-expanded="false" aria-controls="handoff-form" title="Status, objetivo e próximo passo da conversa">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2"/></svg>
-          </button>
           <button type="button" class="model-chip" id="model-chip" title="Trocar modelo">Modelo</button>
           <span class="run-status" id="bot-status" role="status" aria-live="polite">ocioso</span>
           <button type="button" class="icon-btn presence-pill" id="presence-toggle" title="Modo ativo" aria-label="Modo ativo" aria-pressed="false">
@@ -103,37 +100,6 @@
           <button type="button" class="btn mini" id="takeover-skip">Pular, liberar</button>
         </div>
       </div>
-      <form class="handoff" id="handoff-form" hidden>
-        <p class="hint handoff-hint">Status é só um rótulo manual da conversa, exibido no topo e no painel do agente. Objetivo e próximo passo guardam o contexto para você e para o modelo. O especialista escolhido soma as instruções da persona nesta conversa.</p>
-        <div class="field-row">
-          <div class="field">
-            <label for="handoff-status">Status</label>
-            <select id="handoff-status">
-              <option value="ociosa">ociosa</option>
-              <option value="em andamento">em andamento</option>
-              <option value="aguardando você">aguardando você</option>
-              <option value="concluída">concluída</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="handoff-expert">Especialista</label>
-            <select id="handoff-expert"></select>
-          </div>
-        </div>
-        <div class="field">
-          <label for="handoff-goal">Objetivo desta conversa</label>
-          <input type="text" id="handoff-goal" maxlength="200" placeholder="Ex.: Fechar o relatório trimestral">
-        </div>
-        <div class="field">
-          <label for="handoff-next">Próximo passo</label>
-          <textarea id="handoff-next" rows="2" maxlength="400" placeholder="O que falta para concluir"></textarea>
-        </div>
-        <div class="row">
-          <button type="submit" class="btn primary">Salvar detalhes</button>
-          <button type="button" class="btn" id="orchestrate-btn" title="Pedir a vários especialistas e juntar as respostas">Orquestrar especialistas</button>
-          <span class="feedback" id="handoff-feedback" role="status" aria-live="polite"></span>
-        </div>
-      </form>
       <div class="chat-body" id="chat-body">
         <div class="chat-main">
           <div class="chat-scroll" id="chat-scroll">

@@ -919,7 +919,7 @@ export function createApp(options = {}) {
           if (!up) throw new Error("o relay do navegador não subiu; verifique Configurações, Permissões");
           try {
             const opened = await getBrowserRelay().open(target);
-            push(acao, "Aberto no navegador", true, target + " · aba " + opened.tabId);
+            push(acao, "Aberto no navegador", true, (target + " · aba " + opened.tabId + (opened.note ? " · " + opened.note : "")).slice(0, 400));
           } catch (err) {
             throw new Error(String(err?.message || err));
           }

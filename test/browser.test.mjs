@@ -79,7 +79,7 @@ test("open rejeita file:// e 127.0.0.1 quando allowPrivateHosts é false", async
   assert.equal(calls.length, 0, "relay não pode ser chamado para url bloqueada");
 
   const ok = await relay.open("https://example.com/a#topo");
-  assert.deepEqual(ok, { tabId: "t1" });
+  assert.deepEqual(ok, { tabId: "t1", mode: "", note: "" });
   assert.equal(calls.length, 1);
   assert.deepEqual(JSON.parse(calls[0].init.body), { url: "https://example.com/a" });
 });
@@ -90,7 +90,7 @@ test("open permite host privado quando allowPrivateHosts é true", async () => {
   });
   const relay = createBrowserRelay({ relayUrl: RELAY, fetchImpl, allowPrivateHosts: true });
   const out = await relay.open("http://127.0.0.1:3000/painel");
-  assert.deepEqual(out, { tabId: "priv" });
+  assert.deepEqual(out, { tabId: "priv", mode: "", note: "" });
   assert.deepEqual(JSON.parse(calls[0].init.body), { url: "http://127.0.0.1:3000/painel" });
 });
 

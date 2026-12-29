@@ -1193,7 +1193,6 @@ function onChatDone(data) {
   closeDrawer();
   renderChat();
   renderThreads();
-  renderHandoff();
   var input = byId("chat-input");
   if (activeView === "conversa" && input) input.focus();
 }
@@ -3530,40 +3529,6 @@ function renderExperts() {
   });
 }
 
-// ---------- handoff da conversa ----------
-
-function renderHandoff() {
-  var form = byId("handoff-form");
-  if (!form) return;
-  var conv = currentConversation();
-  if (!conv) return;
-  var statusSel = byId("handoff-status");
-  if (statusSel && document.activeElement !== statusSel) statusSel.value = conv.status || "ociosa";
-  setVal("handoff-goal", conv.goal || "");
-  setVal("handoff-next", conv.nextStep || "");
-  var expertSel = byId("handoff-expert");
-  if (expertSel) {
-    var experts = (state && state.experts) || [];
-    var ids = [""].concat(experts.map(function (e) { return e.id; }));
-    var sig = ids.join("|");
-    if (expertSel._sig !== sig) {
-      expertSel._sig = sig;
-      expertSel.textContent = "";
-      var none = document.createElement("option");
-      none.value = "";
-      none.textContent = "Nenhum";
-      expertSel.appendChild(none);
-      experts.forEach(function (e) {
-        var o = document.createElement("option");
-        o.value = e.id;
-        o.textContent = e.name;
-        expertSel.appendChild(o);
-      });
-    }
-    if (document.activeElement !== expertSel) expertSel.value = conv.expertId || "";
-  }
-}
-
 // ---------- artefatos ----------
 
 var ARTIFACT_KIND_LABELS = {
@@ -4222,7 +4187,6 @@ function render() {
   renderQuestions();
   renderDock();
   renderAgentPanel();
-  renderHandoff();
   renderThreads();
   renderNews();
   renderMemory();
@@ -4484,7 +4448,7 @@ function setup() {
     var active = !!(state && state.presence && state.presence.active);
     postJSON("/api/presence", { active: !active })
       .then(function () { return refreshState(); })
-      .catch(function () { setFeedback(byId("handoff-feedback"), "Falha ao alternar o modo ativo", true); });
+      .catch(function () { setFeedback(byId("chat-feedback"), "Falha ao alternar o modo ativo", true); });
   });
 
   var scroller = byId("chat-scroll");
@@ -4918,51 +4882,9 @@ function setup() {
     });
   });
 
-  // handoff
-  byId("handoff-toggle").addEventListener("click", function () {
-    var form = byId("handoff-form");
-    form.hidden = !form.hidden;
-    this.setAttribute("aria-expanded", form.hidden ? "false" : "true");
-    if (!form.hidden) renderHandoff();
-  });
+    // handoff: o painel de detalhes saiu da interface; a API continua.
 
-  byId("handoff-form").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var fb = byId("handoff-feedback");
-    postJSON("/api/conversations/" + encodeURIComponent(activeConversationId), {
-      status: val("handoff-status"),
-      goal: val("handoff-goal"),
-      nextStep: val("handoff-next"),
-      expertId: val("handoff-expert")
-    }, "PATCH")
-      .then(function () {
-        setFeedback(fb, "Detalhes salvos");
-        return refreshState();
-      })
-      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao salvar", true); });
-  });
-
-  byId("orchestrate-btn").addEventListener("click", function () {
-    var fb = byId("handoff-feedback");
-    var input = byId("chat-input");
-    var message = String(input.value || "").trim();
-    if (!message) {
-      setFeedback(fb, "Escreva no campo do chat o pedido a orquestrar", true, 5000);
-      input.focus();
-      return;
-    }
-    postJSON("/api/orchestrate", { message: message, conversationId: activeConversationId })
-      .then(function () {
-        input.value = "";
-        autosize(input);
-        updateSendState();
-        setFeedback(fb, "Orquestração iniciada");
-        return refreshState();
-      })
-      .catch(function (err) { setFeedback(fb, err && err.message ? err.message : "Falha ao orquestrar", true); });
-  });
-
-  // memória: busca e esquecer
+// memória: busca e esquecer
   byId("memory-search-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var q = val("memory-search").trim();
