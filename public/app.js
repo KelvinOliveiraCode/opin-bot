@@ -4263,6 +4263,14 @@ function connectEvents() {
     if (data.view) switchView(data.view);
   });
 
+  source.addEventListener("takeover", function (ev) {
+    try {
+      takeoverState = JSON.parse(ev.data) || takeoverState;
+      takeoverRelayOnline = true;
+      renderTakeover();
+    } catch (e) {}
+  });
+
   source.addEventListener("memory_updated", function () { refreshState(); });
   source.addEventListener("news_done", function () { refreshState(); });
   source.addEventListener("research_done", function () { refreshState(); });
@@ -5346,17 +5354,21 @@ var takeoverRelayOnline = true;
 function renderTakeover() {
   var btn = byId("browser-takeover-btn");
   var banner = byId("browser-takeover-banner");
-  if (!btn || !banner) return;
+  if (!banner) return;
   var on = takeoverState.on === true;
-  btn.setAttribute("aria-pressed", on ? "true" : "false");
-  btn.setAttribute(
-    "aria-label",
-    on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha"
-  );
-  btn.classList.toggle("relay-off", !takeoverRelayOnline);
-  btn.title = !takeoverRelayOnline
-    ? "Relay do navegador fora do ar. Inicie com: node scripts/browser-relay.mjs"
-    : on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha";
+  // O botão de cabeçalho saiu: abrir e entregar o navegador virou ordem ao
+  // agente. O banner continua mostrando o estado e liberando de volta.
+  if (btn) {
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.setAttribute(
+      "aria-label",
+      on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha"
+    );
+    btn.classList.toggle("relay-off", !takeoverRelayOnline);
+    btn.title = !takeoverRelayOnline
+      ? "Relay do navegador fora do ar. Inicie com: node scripts/browser-relay.mjs"
+      : on ? "Liberar o navegador para o bot" : "Entregar o navegador ao humano para login ou captcha";
+  }
   banner.hidden = !on;
   byId("browser-takeover-title").textContent = on ? "Navegador entregue ao humano" : "Navegador liberado para o bot";
   byId("browser-takeover-detail").textContent = on
@@ -5409,12 +5421,56 @@ function bindTakeover() {
   if (skip) skip.addEventListener("click", function () { applyTakeover(false, "").then(refreshTakeover).catch(function () {}); });
 }
 
+// Jailbreak do Pi (/inj): botão liga/desliga em Configurações, Permissões.
+function renderInj(out) {
+  var btn = byId("inj-toggle");
+  if (!btn) return;
+  var on = !!(out && out.enabled);
+  btn.textContent = on ? "Ligado" : "Desligado";
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.title = on ? "Desligar a injeção do /inj no Pi" : "Ligar a injeção do /inj no Pi";
+}
+
+function refreshInj() {
+  return api("/api/inj")
+    .then(renderInj)
+    .catch(function () {
+      var btn = byId("inj-toggle");
+      if (btn) btn.textContent = "indisponível";
+    });
+}
+
+function bindInj() {
+  var btn = byId("inj-toggle");
+  if (!btn) return;
+  btn.addEventListener("click", function () {
+    var on = btn.getAttribute("aria-pressed") === "true";
+    postJSON("/api/inj", { enabled: !on })
+      .then(function (out) {
+        renderInj(out);
+        setFeedback(byId("chat-feedback"), on ? "Jailbreak do Pi desligado." : "Jailbreak do Pi ligado.", false);
+      })
+      .catch(function (err) {
+        setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao alternar o jailbreak", true);
+      });
+  });
+  refreshInj();
+}
+
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", function () {
     bindTakeover();
     refreshTakeover();
+    bindInj();
   });
 } else {
   bindTakeover();
   refreshTakeover();
+  bindInj();
 }
+
+// O relay solta o takeover sozinho depois de 10 min; a sonda leve mantém o
+// banner honesto entre os eventos do SSE.
+setInterval(function () {
+  if (document.visibilityState !== "hidden") refreshTakeover();
+}, 10000);

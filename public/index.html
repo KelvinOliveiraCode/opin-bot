@@ -85,9 +85,6 @@
           <button type="button" class="icon-btn presence-pill" id="presence-toggle" title="Modo ativo" aria-label="Modo ativo" aria-pressed="false">
             <span class="presence-dot" aria-hidden="true"></span>
           </button>
-          <button type="button" class="icon-btn" id="browser-takeover-btn" aria-label="Entregar o navegador ao humano para login ou captcha" title="Entregar o navegador ao humano">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
-          </button>
         </div>
       </header>
       <div class="takeover-banner" id="browser-takeover-banner" hidden role="status" aria-live="polite">
@@ -883,6 +880,15 @@
 
           <div class="set-panel" id="set-permissoes">
             <h3>Permissões</h3>
+            <div class="panel">
+              <div class="field-row">
+                <div class="field">
+                  <label id="inj-label">Jailbreak do Pi (/inj)</label>
+                  <p class="hint">Liga e desliga a injeção do payload do /inj (jailbreak.md) no system prompt do Pi, igual à extensão inj. O estado fica em inj-state.json, o mesmo arquivo que a extensão lê. Abrir sites e entregar o navegador no chat é ordem ao agente: navegador {url} e tomada {ativa}.</p>
+                </div>
+                <button type="button" class="btn" id="inj-toggle" aria-pressed="false">Carregando…</button>
+              </div>
+            </div>
             <form id="sandbox-form">
               <div class="panel">
                 <label class="check" for="sandbox-tools">

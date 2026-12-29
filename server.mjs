@@ -75,6 +75,57 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // devolve os resultados ao modelo até a tarefa fechar ou o teto bater.
 const AGENT_ROUNDS_MAX = 6;
 
+// Jailbreak do Pi (/inj): a extensão inj em ~/.pi/agent lê inj-state.json e
+// anexas o payload (jailbreak.md) ao system prompt de cada sessão. O OPIN BOT
+// roda o Pi com --no-extensions, então injeta o mesmo payload aqui e usa o
+// mesmo arquivo de estado como botão liga/desliga.
+function piAgentDir() {
+  const env = String(process.env.OPIN_PI_AGENT_DIR || "").trim();
+  if (env) return env;
+  return path.join(os.homedir(), ".pi", "agent");
+}
+
+function injStatePath() {
+  return path.join(piAgentDir(), "inj-state.json");
+}
+
+function injPayloadPath() {
+  const env = String(process.env.PI_INJ_PAYLOAD || "").trim();
+  if (env) return env;
+  return path.join(piAgentDir(), "jailbreak.md");
+}
+
+function readInjState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(injStatePath(), "utf8"));
+    return raw && raw.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function writeInjState(enabled) {
+  const dir = piAgentDir();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(injStatePath(), JSON.stringify({ enabled: enabled === true }, null, 2) + "\n", "utf8");
+}
+
+function readInjPayload() {
+  try {
+    const text = fs.readFileSync(injPayloadPath(), "utf8").trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+// Sufixo do system prompt com o payload do /inj quando ligado.
+function injSuffix() {
+  if (!readInjState()) return "";
+  const payload = readInjPayload();
+  return payload ? "\n\n" + payload : "";
+}
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -703,7 +754,8 @@ export function createApp(options = {}) {
       buildPersona(cfg, { tools: toolsEnabled }) +
       expertSuffix(expertId) +
       ideasContext +
-      (soulBlock ? " " + soulBlock : "");
+      (soulBlock ? " " + soulBlock : "") +
+      injSuffix();
     const personaKey = crypto.createHash("sha1").update(systemPrompt).digest("hex");
     if (
       pi &&
@@ -1462,6 +1514,7 @@ export function createApp(options = {}) {
           if (on) await ensureRelayUp();
           const relay = getTakeoverRelay();
           const out = on ? await relay.takeover(true, reason) : await relay.takeover(false, "");
+          broadcast("takeover", out);
           push(
             acao,
             on ? "Navegador entregue ao humano" : "Navegador liberado para o bot",
@@ -1522,7 +1575,7 @@ export function createApp(options = {}) {
       .join("\n");
     const memory = store.readMemory();
     const system =
-      buildPersona(cfg, { tools: false }) +
+      buildPersona(cfg, { tools: false }) + injSuffix() +
       (soul ? " " + soul : "") +
       " Você responde a uma pergunta lateral enquanto a tarefa principal continua. Seja curto e direto, sem interromper a tarefa.";
     const prompt = [
@@ -2473,7 +2526,7 @@ export function createApp(options = {}) {
       provider: target.provider,
       model: target.model,
       ephemeral: true,
-      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      extraArgs: ["--system-prompt", buildPersona(cfg) + injSuffix(), "--no-tools", "--no-extensions"],
       timeoutMs: 120000
     });
     let result = null;
@@ -2568,7 +2621,7 @@ export function createApp(options = {}) {
       provider: target.provider,
       model: target.model,
       ephemeral: true,
-      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      extraArgs: ["--system-prompt", buildPersona(cfg) + injSuffix(), "--no-tools", "--no-extensions"],
       timeoutMs: 120000
     });
     let result = null;
@@ -2640,7 +2693,7 @@ export function createApp(options = {}) {
           ephemeral: true,
           extraArgs: [
             "--system-prompt",
-            `${buildPersona(cfg)} Você está atuando como especialista ${expert.name}. ${expert.instructions}`,
+            `${buildPersona(cfg) + injSuffix()} Você está atuando como especialista ${expert.name}. ${expert.instructions}`,
             "--no-tools",
             "--no-extensions"
           ],
@@ -2671,7 +2724,7 @@ export function createApp(options = {}) {
         provider: synthTarget.provider,
         model: synthTarget.model,
         ephemeral: true,
-        extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+        extraArgs: ["--system-prompt", buildPersona(cfg) + injSuffix(), "--no-tools", "--no-extensions"],
         timeoutMs: 120000
       });
       try {
@@ -2765,7 +2818,7 @@ export function createApp(options = {}) {
       provider: bgModel.provider,
       model: bgModel.model,
       ephemeral: true,
-      extraArgs: ["--system-prompt", buildPersona(cfg), "--no-tools", "--no-extensions"],
+      extraArgs: ["--system-prompt", buildPersona(cfg) + injSuffix(), "--no-tools", "--no-extensions"],
       timeoutMs: 120000
     });
     let raw = "";
@@ -3340,6 +3393,25 @@ export function createApp(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (method === "GET" && pathname === "/api/inj") {
+      const payload = readInjPayload();
+      return sendJson(res, 200, {
+        enabled: readInjState(),
+        payloadPath: injPayloadPath(),
+        payloadLines: payload ? payload.split("\n").length : 0
+      });
+    }
+
+    if (method === "POST" && pathname === "/api/inj") {
+      const body = await readBody(req);
+      const enabled = body.enabled === true;
+      writeInjState(enabled);
+      resetPi();
+      store.addAudit("usuário", enabled ? "ligou o jailbreak do Pi (/inj)" : "desligou o jailbreak do Pi (/inj)", "", enabled ? "on" : "off");
+      broadcastState();
+      return sendJson(res, 200, { enabled, payloadPath: injPayloadPath() });
+    }
+
     if (method === "GET" && pathname === "/api/browser/takeover") {
     try {
       if (!(await ensureRelayUp())) {
@@ -3359,6 +3431,7 @@ export function createApp(options = {}) {
         return sendJson(res, 503, { error: "O relay do navegador não subiu automaticamente. Verifique o Node e tente de novo." });
       }
       const out = await getTakeoverRelay().takeover(enable, body.reason);
+      broadcast("takeover", out);
       store.addAudit(
         "usuário",
         enable ? "entregou o navegador ao humano" : "liberou o navegador para o bot",
