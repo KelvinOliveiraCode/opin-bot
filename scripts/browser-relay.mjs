@@ -358,6 +358,91 @@ async function tryAttach() {
 }
 
 let lastBrowserMode = "";
+let browseCache = { at: 0, ok: false };
+
+// A extensão do browse abre abas no navegador real do usuário sem porta de
+// depuração. Estado em cache curto para não pagar o custo em cada ação.
+async function browseExtensionReady() {
+  if (Date.now() - browseCache.at < 30000) return browseCache.ok;
+  const ok = await new Promise((resolve) => {
+    let out = "";
+    let child;
+    try {
+      child = spawn("browse.exe", ["status", "--json"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    } catch {
+      return resolve(false);
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {}
+      resolve(false);
+    }, 8000);
+    child.stdout.on("data", (d) => {
+      out += d.toString("utf8");
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("exit", () => {
+      clearTimeout(timer);
+      try {
+        const info = JSON.parse(out);
+        resolve(info && info.connected === true && info.extension && info.extension.connected === true);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+  browseCache = { at: Date.now(), ok };
+  return ok;
+}
+
+// Abre a URL na aba do navegador do usuário pela extensão. Devolve o id da aba
+// ou null quando a extensão não está disponível.
+function browseExtensionOpen(url) {
+  return new Promise((resolve) => {
+    let out = "";
+    let done = false;
+    let child;
+    try {
+      child = spawn("browse.exe", ["navigate", url, "--group", "OPIN BOT", "--keepOpen"], {
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch {
+      return resolve(null);
+    }
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {}
+      resolve(value);
+    };
+    const parse = () => {
+      const m = /\{[\s\S]*\}/.exec(out);
+      if (!m) return null;
+      try {
+        const info = JSON.parse(m[0]);
+        return info && info.tab ? info : null;
+      } catch {
+        return null;
+      }
+    };
+    const timer = setTimeout(() => finish(parse()), 25000);
+    child.stdout.on("data", (d) => {
+      out += d.toString("utf8");
+      const info = parse();
+      if (info) finish(info);
+    });
+    child.on("error", () => finish(null));
+    child.on("exit", () => finish(parse()));
+  });
+}
 
 async function ensureBrowser() {
   if (await tryAttach()) {
@@ -974,6 +1059,17 @@ const server = http.createServer(async (req, res) => {
 
       if (route === "/open") {
         const target = validateHttpUrl(body.url);
+        // Sem porta de depuração, a extensão abre no navegador real do usuário.
+        if (!(await tryAttach()) && attachUrl && (await browseExtensionReady())) {
+          const viaExt = await browseExtensionOpen(target);
+          if (viaExt) {
+            return sendJson(res, 200, {
+              tabId: String(viaExt.tab),
+              mode: "extension",
+              note: "Aberto no seu navegador pela extensão.",
+            });
+          }
+        }
         const tabId = await openUrl(target);
         // Traz a aba aberta para a frente: o usuário acompanha o bot trabalhando.
         await activateTarget(tabId);
