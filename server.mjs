@@ -25,7 +25,22 @@ import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelKeyExists, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
 import { effectiveSandbox, safeFetchText, sandboxCapabilities } from "./lib/sandbox.mjs";
-import { closeTabs, evalTab, listTabs, navigateTab, screenshotTab } from "./lib/tabs.mjs";
+import {
+  clickTab,
+  closeTabs,
+  evalTab,
+  extractTab,
+  fillTab,
+  findTab,
+  listTabs,
+  navigateTab,
+  pressTab,
+  screenshotTab,
+  scrollTab,
+  selectTab,
+  waitTab
+} from "./lib/tabs.mjs";
+import { appendNote, forgetNote, hostFromUrl, listNotes, notePreview, readNote, siteNotesContext } from "./lib/site-notes.mjs";
 import { fileOperation, runCommand } from "./lib/agente.mjs";
 import { runResearch } from "./lib/research.mjs";
 import {
@@ -922,14 +937,24 @@ export function createApp(options = {}) {
           if (!up) throw new Error("o relay do navegador não subiu; verifique Configurações, Permissões");
           try {
             const opened = await getBrowserRelay().open(target);
-            push(acao, "Aberto no navegador", true, (target + " · aba " + opened.tabId + (opened.note ? " · " + opened.note : "")).slice(0, 400));
+            const nota = notePreview(dataDir, hostFromUrl(target));
+            const base = target + " · aba " + opened.tabId + (opened.note ? " · " + opened.note : "");
+            push(acao, "Aberto no navegador", true, (base + (nota ? " · dica salva: " + nota : "")).slice(0, 400));
           } catch (err) {
             throw new Error(String(err?.message || err));
           }
         } else if (acao === "abas") {
+          const capsAbas = sandboxCapabilities(cfg.sandbox);
+          if (!capsAbas.browser.enabled) throw new Error("navegador desligado nas permissões");
           const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
           const grupo = pickText(raw.grupo, 60);
           const tabId = pickText(raw.tab || raw.id, 60) || (Number.isFinite(Number(raw.tab)) ? String(raw.tab) : "");
+          const ref = pickText(raw.ref, 40);
+          const seletor = pickText(raw.seletor || raw.selector, 500);
+          const needTab = () => {
+            if (!tabId) throw new Error("informe tab");
+            return tabId;
+          };
           const list = await listTabs();
           if (!list.ok) throw new Error(list.error || "não consegui listar as abas");
           if (modo === "listar") {
@@ -962,12 +987,13 @@ export function createApp(options = {}) {
             );
           } else if (modo === "navegar") {
             const url = pickText(raw.url || raw.endereco, 2000);
-            if (!tabId) throw new Error("informe tab");
+            needTab();
             if (!url) throw new Error("informe url");
             const out = await navigateTab(tabId, url);
             if (!out.ok) throw new Error(out.error || "não consegui navegar");
             const info = out.info || {};
-            push(acao, "Aba navegou", true, (info.title || info.url || url).slice(0, 200));
+            const nota = notePreview(dataDir, hostFromUrl(url));
+            push(acao, "Aba navegou", true, ((info.title || info.url || url) + (nota ? " · dica salva: " + nota : "")).slice(0, 400));
           } else if (modo === "executar") {
             const expr = typeof raw.expressao === "string" ? raw.expressao : typeof raw.script === "string" ? raw.script : "";
             if (!tabId) throw new Error("informe tab");
@@ -977,40 +1003,101 @@ export function createApp(options = {}) {
             const val = typeof out.value === "string" ? out.value : JSON.stringify(out.value);
             push(acao, "Aba executou", true, (val || "(vazio)").replace(/\s+/g, " ").slice(0, 400));
           } else if (modo === "ler") {
-            if (!tabId) throw new Error("informe tab");
+            needTab();
             const out = await evalTab(tabId, "document.title + '\\n' + document.body.innerText.slice(0, 4000)");
             if (!out.ok) throw new Error(out.error || "falha ao ler");
             const val = typeof out.value === "string" ? out.value : JSON.stringify(out.value);
-            push(acao, "Aba lida", true, (val || "(vazio)").replace(/\s+/g, " ").slice(0, 400));
+            let detalhe = val || "(vazio)";
+            if (detalhe.length > 600) {
+              const art = store.addArtifact({ title: "Leitura de página", kind: "nota", content: detalhe, conversationId });
+              detalhe = detalhe.slice(0, 300) + " · artefato " + art.id;
+            }
+            push(acao, "Aba lida", true, detalhe.replace(/\s+/g, " ").slice(0, 400));
           } else if (modo === "clicar") {
-            if (!tabId) throw new Error("informe tab");
-            const sel = pickText(raw.seletor || raw.selector, 500);
-            if (!sel) throw new Error("informe seletor");
-            const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return { ok: false, erro: "elemento nao encontrado" }; el.scrollIntoView({ block: "center" }); el.click(); return { ok: true, tag: el.tagName }; })()`;
-            const out = await evalTab(tabId, expr);
+            needTab();
+            if (!seletor && !ref) throw new Error("informe seletor ou ref");
+            const out = await clickTab(tabId, { seletor, ref });
             if (!out.ok) throw new Error(out.error || "falha ao clicar");
-            const v = out.value || {};
-            if (v.ok === false) throw new Error(v.erro || "elemento não encontrado");
-            push(acao, "Aba clicou", true, sel);
+            const info = out.info || {};
+            const mudou = info.navigated || info.urlChanged ? " · a página mudou" : "";
+            push(acao, "Aba clicou", true, (ref || seletor) + mudou);
           } else if (modo === "digitar") {
-            if (!tabId) throw new Error("informe tab");
-            const sel = pickText(raw.seletor || raw.selector, 500);
-            if (!sel) throw new Error("informe seletor");
+            needTab();
+            if (!seletor && !ref) throw new Error("informe seletor ou ref");
             const texto = typeof raw.texto === "string" ? raw.texto : raw.texto !== undefined ? String(raw.texto) : "";
-            const expr = `(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return { ok: false, erro: "elemento nao encontrado" }; el.focus(); if ("value" in el) el.value = ${JSON.stringify(texto)}; else el.textContent = ${JSON.stringify(texto)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return { ok: true }; })()`;
-            const out = await evalTab(tabId, expr);
+            const out = await fillTab(tabId, { seletor, ref, texto, anexar: pickBool(raw.anexar), submit: pickBool(raw.submit) });
             if (!out.ok) throw new Error(out.error || "falha ao digitar");
-            const v = out.value || {};
-            if (v.ok === false) throw new Error(v.erro || "elemento não encontrado");
-            push(acao, "Aba digitou", true, sel + " · " + texto.slice(0, 80));
+            push(acao, "Aba digitou", true, (ref || seletor) + " · " + texto.slice(0, 80));
+          } else if (modo === "tecla") {
+            needTab();
+            const tecla = pickText(raw.tecla || raw.key, 40);
+            if (!tecla) throw new Error("informe tecla");
+            const out = await pressTab(tabId, { tecla, seletor, ref });
+            if (!out.ok) throw new Error(out.error || "falha ao pressionar tecla");
+            push(acao, "Aba pressionou tecla", true, tecla);
+          } else if (modo === "rolar") {
+            needTab();
+            const out = await scrollTab(tabId, {
+              deltaY: raw.deltaY !== undefined ? raw.deltaY : raw.pixels,
+              ate: raw.ate || raw.posicao
+            });
+            if (!out.ok) throw new Error(out.error || "falha ao rolar");
+            const info = out.info || {};
+            push(
+              acao,
+              "Aba rolou",
+              true,
+              `y ${info.scrollY ?? "?"} de ${info.scrollHeight ?? "?"}${info.atBottom === true ? " · fim da página" : ""}`
+            );
+          } else if (modo === "esperar") {
+            needTab();
+            const textoEspera = pickText(raw.texto || raw.text, 200);
+            const urlEspera = pickText(raw.url, 500);
+            if (!textoEspera && !seletor && !urlEspera) throw new Error("informe texto, seletor ou url");
+            const out = await waitTab(tabId, { texto: textoEspera, seletor, url: urlEspera, timeout: raw.timeout });
+            if (!out.ok) throw new Error(out.error || "não esperou");
+            push(acao, "Aba esperou", true, (textoEspera || seletor || urlEspera).slice(0, 120));
+          } else if (modo === "buscar") {
+            needTab();
+            const needle = pickText(raw.texto || raw.text || raw.busca, 200);
+            if (!needle) throw new Error("informe texto");
+            const out = await findTab(tabId, needle);
+            if (!out.ok) throw new Error(out.error || "falha ao buscar");
+            let detalhe = out.text || "(nada encontrado)";
+            if (detalhe.length > 600) {
+              const art = store.addArtifact({ title: "Busca: " + needle.slice(0, 60), kind: "nota", content: detalhe, conversationId });
+              detalhe = detalhe.slice(0, 300) + " · artefato " + art.id;
+            }
+            push(acao, "Aba buscou", true, detalhe.replace(/\s+/g, " ").slice(0, 400));
+          } else if (modo === "extrair") {
+            needTab();
+            const out = await extractTab(tabId, { seletor });
+            if (!out.ok) throw new Error(out.error || "falha ao extrair");
+            const val = typeof out.value === "string" ? out.value : JSON.stringify(out.value);
+            let detalhe = val || "(vazio)";
+            if (detalhe.length > 600) {
+              const art = store.addArtifact({ title: "Extração de página", kind: "nota", content: detalhe, conversationId });
+              detalhe = detalhe.slice(0, 300) + " · artefato " + art.id;
+            }
+            push(acao, "Aba extraiu", true, detalhe.replace(/\s+/g, " ").slice(0, 400));
+          } else if (modo === "selecionar") {
+            needTab();
+            if (!seletor && !ref) throw new Error("informe seletor ou ref");
+            const valores = raw.valores !== undefined ? raw.valores : raw.valor;
+            const out = await selectTab(tabId, { seletor, ref, valores });
+            if (!out.ok) throw new Error(out.error || "falha ao selecionar");
+            const lista = Array.isArray(valores) ? valores.join(",") : String(valores || "");
+            push(acao, "Aba selecionou", true, (ref || seletor) + " · " + lista.slice(0, 80));
           } else if (modo === "foto") {
-            if (!tabId) throw new Error("informe tab");
+            needTab();
             const out = await screenshotTab(tabId);
             if (!out.ok) throw new Error(out.error || "falha ao tirar foto");
             const p = out.info && out.info.path ? out.info.path : "";
             push(acao, "Foto da aba", true, p || "capturada");
           } else {
-            throw new Error("modo inválido: use listar, fechar, navegar, executar, ler, clicar, digitar ou foto");
+            throw new Error(
+              "modo inválido: use listar, fechar, navegar, executar, ler, clicar, digitar, tecla, rolar, esperar, buscar, extrair, selecionar ou foto"
+            );
           }
         } else if (acao === "comando") {
           const texto = pickText(raw.texto || raw.comando || raw.command, 2000);
@@ -1183,6 +1270,36 @@ export function createApp(options = {}) {
           store.deleteSite(site.id);
           broadcastState();
           push(acao, "Site removido", true, site.name);
+        } else if (acao === "site_anotar") {
+          const modo = (pickText(raw.modo || raw.subacao, 20) || "salvar").toLowerCase();
+          if (modo === "listar") {
+            const notes = listNotes(dataDir);
+            push(
+              acao,
+              "Dicas de sites",
+              true,
+              notes.length ? notes.map((n) => n.host).join(" · ").slice(0, 400) : "nenhuma dica salva"
+            );
+          } else {
+            let host = hostFromUrl(pickText(raw.site || raw.dominio || raw.url, 200));
+            if (!host && raw.tab !== undefined && raw.tab !== null && raw.tab !== "") {
+              const tabs = await listTabs();
+              const tab = (tabs.ok ? tabs.tabs : []).find((t) => String(t.id) === String(raw.tab));
+              if (tab) host = hostFromUrl(tab.url);
+            }
+            if (!host) throw new Error("informe site ou tab");
+            if (modo === "ler") {
+              const note = readNote(dataDir, host);
+              push(acao, "Dicas do site", true, note ? note.text.replace(/\s+/g, " ").slice(0, 800) : "sem dicas para " + host);
+            } else if (modo === "esquecer") {
+              const apagou = forgetNote(dataDir, host);
+              push(acao, apagou ? "Dicas apagadas" : "Nada para apagar", apagou, host);
+            } else {
+              const texto = raw.texto !== undefined ? String(raw.texto) : raw.nota !== undefined ? String(raw.nota) : "";
+              const res = appendNote(dataDir, host, texto);
+              push(acao, "Dica salva", true, res.host + " · " + res.bytes + " bytes");
+            }
+          }
         } else if (acao === "pesquisa") {
           const query = pickText(raw.consulta || raw.query, 200);
           if (!query) throw new Error("consulta obrigatória");
@@ -1200,12 +1317,65 @@ export function createApp(options = {}) {
           broadcastState();
           push(acao, "Tarefa adicionada", true, task.text);
         } else if (acao === "meta") {
-          const title = pickText(raw.titulo || raw.title, 200);
-          if (!title) throw new Error("título obrigatório");
-          const goal = store.addGoal({ title, detail: pickText(raw.detalhe || raw.detail, 600), conversationId });
-          logActivity("goal", `Nova meta: ${goal.title}`);
-          broadcastState();
-          push(acao, "Meta adicionada", true, goal.title);
+          const temTitulo = raw.titulo !== undefined || raw.title !== undefined;
+          const modo = (pickText(raw.modo || raw.subacao, 20) || (temTitulo ? "criar" : "")).toLowerCase();
+          if (!modo) throw new Error("informe modo ou titulo");
+          if (modo === "listar") {
+            const resumo = store.state.goals
+              .map((g) => `${g.id} · ${g.title} [${g.status || "ativa"} · ${g.progress ?? 0}%]`)
+              .join(" · ")
+              .slice(0, 400);
+            push(acao, "Metas", true, resumo || "nenhuma meta");
+          } else if (modo === "criar") {
+            const title = pickText(raw.titulo || raw.title, 200);
+            if (!title) throw new Error("título obrigatório");
+            const goal = store.addGoal({ title, detail: pickText(raw.detalhe || raw.detail, 600), conversationId });
+            logActivity("goal", `Nova meta: ${goal.title}`);
+            broadcastState();
+            push(acao, "Meta adicionada", true, goal.title);
+          } else if (!["concluir", "reabrir", "atualizar", "apagar"].includes(modo)) {
+            throw new Error("modo inválido: use criar, listar, concluir, reabrir, atualizar ou apagar");
+          } else {
+            const ids = Array.isArray(raw.ids)
+              ? raw.ids.map((v) => String(v || "").trim()).filter(Boolean)
+              : raw.id !== undefined && raw.id !== null && raw.id !== ""
+                ? [String(raw.id)]
+                : [];
+            const wanted = pickText(raw.titulo || raw.title || raw.busca, 200).toLowerCase();
+            let alvo = ids.length ? store.state.goals.filter((g) => ids.includes(g.id)) : [];
+            if (!alvo.length && wanted) {
+              alvo = store.state.goals.filter((g) => String(g.title || "").toLowerCase().includes(wanted));
+            }
+            if (!alvo.length) throw new Error("meta não encontrada: informe id ou titulo");
+            if (modo === "concluir") {
+              for (const g of alvo) store.updateGoal(g.id, { status: "feita" });
+              logActivity("goal", `Metas concluídas: ${alvo.map((g) => g.title.slice(0, 40)).join(", ")}`.slice(0, 140));
+              broadcastState();
+              push(acao, "Metas concluídas", true, alvo.map((g) => g.title).join(" · ").slice(0, 200));
+            } else if (modo === "reabrir") {
+              for (const g of alvo) store.updateGoal(g.id, { status: "ativa" });
+              broadcastState();
+              push(acao, "Metas reabertas", true, alvo.map((g) => g.title).join(" · ").slice(0, 200));
+            } else if (modo === "atualizar") {
+              const patch = {};
+              if (raw.titulo !== undefined || raw.title !== undefined) patch.title = pickText(raw.titulo || raw.title, 200);
+              if (raw.detalhe !== undefined || raw.detail !== undefined) {
+                patch.detail = String(raw.detalhe !== undefined ? raw.detalhe : raw.detail);
+              }
+              if (raw.progresso !== undefined || raw.progress !== undefined) {
+                patch.progress = Math.trunc(Number(raw.progresso !== undefined ? raw.progresso : raw.progress));
+              }
+              if (!Object.keys(patch).length) throw new Error("nada para alterar na meta");
+              for (const g of alvo) store.updateGoal(g.id, patch);
+              broadcastState();
+              push(acao, "Meta atualizada", true, alvo.map((g) => g.title).join(" · ").slice(0, 200));
+            } else {
+              for (const g of alvo) store.deleteGoal(g.id);
+              logActivity("goal", `Metas apagadas: ${alvo.map((g) => g.title.slice(0, 40)).join(", ")}`.slice(0, 140));
+              broadcastState();
+              push(acao, "Metas apagadas", true, alvo.map((g) => g.title).join(" · ").slice(0, 200));
+            }
+          }
         } else if (acao === "ideia") {
           const text = pickText(raw.texto || raw.text, 400);
           if (!text) throw new Error("texto obrigatório");
@@ -1405,6 +1575,8 @@ export function createApp(options = {}) {
       if (fileParts.length) {
         contextParts.push(`[Anexos enviados nesta mensagem: abra os arquivos pelo caminho quando precisar]\n${fileParts.join("\n")}`);
       }
+      const notesCtx = siteNotesContext(dataDir, message);
+      if (notesCtx) contextParts.push(notesCtx);
       const promptText = contextParts.length ? `${contextParts.join("\n\n")}\n\n[Mensagem do usuário]\n${message}` : message;
       const attempts = buildAttempts(cfg.model.chat, cfg.model.fallbacks);
       // Reserva embutida: se o modelo escolhido devolver vazio ou falhar, tenta

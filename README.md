@@ -83,7 +83,7 @@ Ações que o chat entende hoje:
 | `noticias_buscar` | `consulta`, `interesses` | Dispara uma busca de notícias agora |
 | `feed_adicionar`, `feed_remover`, `site_adicionar`, `site_remover` | `nome`, `url`, `proposito` ou referência | Gerencia fontes de notícias e sites cadastrados |
 | `pesquisa` | `consulta` | Inicia uma pesquisa web em background e entrega o relatório |
-| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando` | Cria itens no painel e no painel do agente |
+| `tarefa`, `meta`, `ideia`, `lembrete` | `texto`, `titulo`, `detalhe`, `quando`, `modo`, `id`, `ids`, `progresso` | Cria itens no painel e no painel do agente; `meta` também lista, conclui, reabre, atualiza e apaga |
 | `rotina` | `titulo`, `instrucao`, `horario`, `dias` | Cria uma rotina agendada (dias 0 a 6, 0 é domingo) |
 | `memoria` | `principal`, `temporaria`, `esquecer` | Reescreve a memória ou remove linhas por termo |
 | `memoria_compartilhada` | `ativo` | Alterna memória compartilhada com o Pi ou privada do OPIN BOT |
@@ -91,7 +91,8 @@ Ações que o chat entende hoje:
 | `briefing` | `ativo`, `horario` | Ajusta o brief diário |
 | `pagina` | `url` | Lê uma página http ou https e guarda o texto como artefato |
 | `navegador` | `url` | Abre uma aba no navegador do usuário (CDP, extensão do browse ou janela do bot) |
-| `abas` | `modo`, `tab`, `id`, `ids`, `grupo`, `manter_grupo`, `url`, `expressao`, `seletor`, `texto` | Controla as abas: lista, fecha (por id ou por grupo), navega, executa JavaScript, lê, clica, digita ou tira foto |
+| `abas` | `modo`, `tab`, `id`, `ids`, `grupo`, `manter_grupo`, `url`, `expressao`, `seletor`, `ref`, `texto`, `tecla`, `ate`, `deltaY`, `timeout`, `anexar`, `submit`, `valores` | Controla abas e páginas: lista, fecha (por id ou por grupo), navega, lê, clica e digita (por ref ou seletor), pressiona tecla, rola, espera, busca texto, extrai itens, seleciona opções, executa JavaScript ou tira foto |
+| `site_anotar` | `modo`, `site`, `tab`, `texto` | Guarda dicas de uso de sites por domínio em `data/site-notes`: salvar, ler, listar ou esquecer; a dica volta ao contexto quando o site aparece de novo |
 | `comando` | `texto`, `cwd`, `timeout` | Executa um comando no shell do computador; saída longa vira artefato |
 | `arquivo` | `modo`, `caminho`, `conteudo` | Lê, escreve, anexa, lista ou apaga arquivos e pastas |
 | `conversa` | `modo`, `id`, `titulo`, `status` | Lista, cria, renomeia, apaga ou muda o status das conversas |
@@ -192,16 +193,16 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs test/agente.test.mjs test/abas-controle.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs test/agente.test.mjs test/abas-controle.test.mjs test/site-notas.test.mjs test/meta-acoes.test.mjs
 ~~~
 
-São 209 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 214 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 213 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 218 testes quando o provider está disponível.
 
 ## Estrutura
 
