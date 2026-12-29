@@ -89,6 +89,17 @@ Ações que o chat entende hoje:
 | `memoria_compartilhada` | `ativo` | Alterna memória compartilhada com o Pi ou privada do OPIN BOT |
 | `proatividade` | `ativo`, `nivel`, `intervalo`, `teto` | Ajusta modo ativo, nível, intervalo do check-in e limite diário |
 | `briefing` | `ativo`, `horario` | Ajusta o brief diário |
+| `pagina` | `url` | Lê uma página http ou https e guarda o texto como artefato |
+| `navegador` | `url` | Abre uma aba no navegador do usuário (CDP, extensão do browse ou janela do bot) |
+| `abas` | `modo`, `grupo`, `manter_grupo` | Lista as abas do bot ou fecha, mantendo o grupo informado |
+| `comando` | `texto`, `cwd`, `timeout` | Executa um comando no shell do computador; saída longa vira artefato |
+| `arquivo` | `modo`, `caminho`, `conteudo` | Lê, escreve, anexa, lista ou apaga arquivos e pastas |
+| `conversa` | `modo`, `id`, `titulo`, `status` | Lista, cria, renomeia, apaga ou muda o status das conversas |
+| `especialista` | `modo`, `id`, `nome`, `instrucoes` | Lista, cria, edita ou apaga especialistas |
+| `artefato` | `modo`, `id` | Lista, lê ou apaga artefatos |
+| `estado` | nenhum | Resumo do ambiente: modelo, permissões e contagens |
+| `modelo` | `provedor`, `modelo`, `esforco` | Troca o modelo do chat e o nível de esforço |
+| `tomada` | `ativa`, `motivo` | Entrega o navegador ao humano ou libera de volta para o bot |
 
 O formato completo, com regras e exemplos, vai embutido no system prompt do chat (veja `CHAT_ACTIONS_GUIDE` em `server.mjs`). A validação e a extração ficam em `lib/chatActions.mjs`. O modelo é instruído a executar na hora, sem pedir permissão e sem mandar você abrir as configurações.
 
@@ -184,13 +195,13 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs
 ~~~
 
-São 204 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 208 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 208 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 212 testes quando o provider está disponível.
 
 ## Estrutura
 

@@ -15,6 +15,7 @@ import {
   UI_ACCENTS,
   UI_MASCOTS,
   PROACTIVITY_LEVELS,
+  MODEL_EFFORTS,
   normalizeTime,
   normalizeTimes
 } from "./lib/config.mjs";
@@ -24,6 +25,8 @@ import { PiClient, listPiModels } from "./lib/pi.mjs";
 import { addProvider, deleteProvider, getProvider, listProviders, modelKeyExists, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
 import { effectiveSandbox, safeFetchText, sandboxCapabilities } from "./lib/sandbox.mjs";
+import { closeTabs, listTabs } from "./lib/tabs.mjs";
+import { fileOperation, runCommand } from "./lib/agente.mjs";
 import { runResearch } from "./lib/research.mjs";
 import {
   buildAttempts,
@@ -923,6 +926,185 @@ export function createApp(options = {}) {
           } catch (err) {
             throw new Error(String(err?.message || err));
           }
+        } else if (acao === "abas") {
+          const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
+          const grupo = pickText(raw.grupo, 60);
+          const list = await listTabs();
+          if (!list.ok) throw new Error(list.error || "não consegui listar as abas");
+          if (modo === "listar") {
+            const resumo = list.tabs
+              .map((tab) => (tab.group ? "[" + tab.group + "] " : "") + (tab.title || tab.url || String(tab.id)))
+              .join(" · ")
+              .slice(0, 300);
+            push(acao, "Abas do navegador", true, resumo || "nenhuma aba do bot");
+          } else if (modo === "fechar") {
+            const manter = raw.manter_grupo !== false;
+            let alvo;
+            if (grupo && manter) alvo = list.tabs.filter((tab) => tab.group !== grupo);
+            else if (grupo) alvo = list.tabs.filter((tab) => tab.group === grupo);
+            else alvo = list.tabs.filter((tab) => !tab.group);
+            const res = await closeTabs(alvo.map((tab) => tab.id));
+            if (!res.ok) throw new Error(res.error || "não consegui fechar as abas");
+            push(
+              acao,
+              "Abas fechadas",
+              true,
+              res.closed + " fechada(s) · mantidas " + (list.tabs.length - res.closed)
+            );
+          } else {
+            throw new Error("modo inválido: use listar ou fechar");
+          }
+        } else if (acao === "comando") {
+          const texto = pickText(raw.texto || raw.comando || raw.command, 2000);
+          if (!texto) throw new Error("comando vazio");
+          const cwd = pickText(raw.cwd || raw.pasta, 500) || undefined;
+          const timeoutMs = Math.min(120000, Math.max(1000, Math.trunc(Number(raw.timeout)) || 30000));
+          const run = await runCommand({ texto, cwd, timeoutMs });
+          const saida = [run.stdout, run.stderr].filter(Boolean).join("\n").trim();
+          let detalhe = (run.timedOut ? "tempo esgotado · " : "") + (saida || "(sem saída)");
+          if (saida.length > 400) {
+            const art = store.addArtifact({
+              title: "Saída do comando: " + texto.replace(/\s+/g, " ").slice(0, 60),
+              kind: "nota",
+              content: saida,
+              conversationId
+            });
+            detalhe = (run.timedOut ? "tempo esgotado · " : "") + saida.slice(0, 300) + " · artefato " + art.id;
+          }
+          const ok = !run.timedOut && run.exitCode === 0;
+          push(acao, ok ? "Comando executado" : run.timedOut ? "Comando: tempo esgotado" : "Comando falhou (código " + run.exitCode + ")", ok, detalhe.slice(0, 800));
+          broadcastState();
+        } else if (acao === "arquivo") {
+          const res = fileOperation({
+            modo: pickText(raw.modo || raw.op, 20),
+            caminho: pickText(raw.caminho || raw.path, 1000),
+            conteudo: raw.conteudo !== undefined ? String(raw.conteudo) : undefined
+          });
+          let detalhe;
+          if (res.modo === "ler") detalhe = res.conteudo.slice(0, 400) + (res.conteudo.length > 400 ? " …" : "");
+          else if (res.modo === "listar") detalhe = res.itens.map((item) => item.nome + (item.tipo === "pasta" ? "/" : "")).join(" · ").slice(0, 400);
+          else detalhe = res.caminho;
+          push(acao, res.modo === "ler" ? "Arquivo lido" : res.modo === "escrever" ? "Arquivo escrito" : res.modo === "anexar" ? "Arquivo atualizado" : res.modo === "listar" ? "Pasta listada" : "Arquivo apagado", true, detalhe);
+        } else if (acao === "conversa") {
+          const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
+          if (modo === "listar") {
+            const lista = store.listConversations().map((c) => c.id + ": " + (c.title || "(sem título)") + " [" + (c.status || "ociosa") + "]").join(" · ").slice(0, 400);
+            push(acao, "Conversas", true, lista || "nenhuma conversa");
+          } else if (modo === "criar") {
+            const conv = store.createConversation(pickText(raw.titulo || raw.title, 80));
+            broadcastState();
+            push(acao, "Conversa criada", true, conv.id + (conv.title ? " · " + conv.title : ""));
+          } else if (modo === "renomear") {
+            const id = pickText(raw.id, 60);
+            const titulo = pickText(raw.titulo || raw.title, 80);
+            if (!id || !titulo) throw new Error("informe id e titulo");
+            const conv = store.renameConversation(id, titulo);
+            if (!conv) throw new Error("conversa não encontrada ou protegida");
+            broadcastState();
+            push(acao, "Conversa renomeada", true, conv.title);
+          } else if (modo === "apagar") {
+            const id = pickText(raw.id, 60);
+            if (!id) throw new Error("informe id");
+            if (!store.deleteConversation(id)) throw new Error("conversa não encontrada ou protegida");
+            broadcastState();
+            push(acao, "Conversa apagada", true, id);
+          } else if (modo === "status") {
+            const id = pickText(raw.id, 60) || conversationId;
+            const status = pickText(raw.status || raw.valor, 40).toLowerCase();
+            const conv = store.setConversationStatus(id, status);
+            if (!conv || conv.status !== status) throw new Error("conversa ou status inválido");
+            broadcastState();
+            push(acao, "Status da conversa atualizado", true, id + " · " + status);
+          } else {
+            throw new Error("modo inválido: use listar, criar, renomear, apagar ou status");
+          }
+        } else if (acao === "especialista") {
+          const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
+          if (modo === "listar") {
+            const lista = store.state.experts.map((e) => e.id + ": " + e.name).join(" · ").slice(0, 400);
+            push(acao, "Especialistas", true, lista || "nenhum especialista");
+          } else if (modo === "criar") {
+            const exp = store.addExpert({
+              name: pickText(raw.nome || raw.name, 40),
+              instructions: pickText(raw.instrucoes || raw.instructions, 1000)
+            });
+            if (!exp) throw new Error("nome obrigatório");
+            resetPi();
+            broadcastState();
+            push(acao, "Especialista criado", true, exp.id + " · " + exp.name);
+          } else if (modo === "editar") {
+            const id = pickText(raw.id, 60);
+            if (!id) throw new Error("informe id");
+            const exp = store.updateExpert(id, {
+              name: raw.nome !== undefined || raw.name !== undefined ? pickText(raw.nome || raw.name, 40) : undefined,
+              instructions: raw.instrucoes !== undefined || raw.instructions !== undefined ? pickText(raw.instrucoes || raw.instructions, 1000) : undefined
+            });
+            if (!exp) throw new Error("especialista não encontrado");
+            resetPi();
+            broadcastState();
+            push(acao, "Especialista editado", true, exp.id + " · " + exp.name);
+          } else if (modo === "apagar") {
+            const id = pickText(raw.id, 60);
+            if (!id) throw new Error("informe id");
+            if (!store.deleteExpert(id)) throw new Error("especialista não encontrado ou protegido");
+            resetPi();
+            broadcastState();
+            push(acao, "Especialista apagado", true, id);
+          } else {
+            throw new Error("modo inválido: use listar, criar, editar ou apagar");
+          }
+        } else if (acao === "artefato") {
+          const modo = (pickText(raw.modo || raw.subacao, 20) || "listar").toLowerCase();
+          if (modo === "listar") {
+            const lista = store.state.artifacts.slice(0, 40).map((a) => a.id + ": " + a.title).join(" · ").slice(0, 400);
+            push(acao, "Artefatos", true, lista || "nenhum artefato");
+          } else if (modo === "ler") {
+            const id = pickText(raw.id, 60);
+            const art = store.getArtifact(id);
+            if (!art) throw new Error("artefato não encontrado");
+            push(acao, "Artefato lido", true, (art.content || "").replace(/\s+/g, " ").slice(0, 400));
+          } else if (modo === "apagar") {
+            const id = pickText(raw.id, 60);
+            if (!id) throw new Error("informe id");
+            if (!store.deleteArtifact(id)) throw new Error("artefato não encontrado");
+            broadcastState();
+            push(acao, "Artefato apagado", true, id);
+          } else {
+            throw new Error("modo inválido: use listar, ler ou apagar");
+          }
+        } else if (acao === "estado") {
+          const s = store.state;
+          const caps = sandboxCapabilities(cfg.sandbox);
+          const resumo = [
+            "modelo " + cfg.model.chat.provider + "/" + cfg.model.chat.model + " (" + (cfg.model.effort || "medium") + ")",
+            "tools " + (cfg.sandbox?.tools === false ? "off" : "on"),
+            "browser " + (caps.browser.enabled ? "on" : "off"),
+            "conversas " + s.conversations.length,
+            "artefatos " + s.artifacts.length,
+            "metas " + s.goals.length,
+            "tarefas " + s.tasks.length,
+            "rotinas " + s.routines.length,
+            "especialistas " + s.experts.length,
+            "modo ativo " + (cfg.proactivity.active ? "on" : "off")
+          ].join(" · ");
+          push(acao, "Estado do OPIN BOT", true, resumo.slice(0, 500));
+        } else if (acao === "modelo") {
+          const provedor = pickText(raw.provedor || raw.provider, 60);
+          const modelo = pickText(raw.modelo || raw.model, 120);
+          const esforco = pickText(raw.esforco || raw.effort, 20).toLowerCase();
+          const patch = {};
+          if (provedor || modelo) {
+            if (!provedor || !modelo) throw new Error("informe provedor e modelo");
+            patch.chat = { provider: provedor, model: modelo };
+          }
+          if (esforco) {
+            if (!MODEL_EFFORTS.includes(esforco)) throw new Error("esforço desconhecido: " + esforco);
+            patch.effort = esforco;
+          }
+          if (!Object.keys(patch).length) throw new Error("informe provedor e modelo, ou esforco");
+          markNext("model", patch);
+          const chat = patch.chat ? patch.chat.provider + "/" + patch.chat.model : cfg.model.chat.provider + "/" + cfg.model.chat.model;
+          push(acao, "Modelo atualizado", true, chat + (patch.effort ? " · esforço " + patch.effort : ""));
         } else if (acao === "feed_adicionar") {
           const feed = store.addFeed({ name: pickText(raw.nome, 80), url: pickText(raw.url, 500) });
           broadcastState();
