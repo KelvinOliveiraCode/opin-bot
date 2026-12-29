@@ -129,35 +129,32 @@ test("abas controla abas e páginas do navegador pelo chat", async () => {
     autoStartScheduler: false,
   });
 
-  async function postChat(message) {
-    const addr = app.addr;
-    const res = await fetch(addr.url + "/api/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ conversationId: "main", message }),
-    });
-    assert.equal(res.status, 200);
-  }
-
   async function lastActions() {
-    for (let i = 0; i < 200; i++) {
+    // 17 ações em duas rodadas do laço: cada chamada ao browse custa um
+    // spawn, então a espera cobre com folga.
+    for (let i = 0; i < 600; i++) {
       const state = await (await fetch(app.addr.url + "/api/state")).json();
       const conv = state.conversations.find((c) => c.id === "main");
       const list = (conv && conv.messages) || [];
       const withActions = list.filter((m) => Array.isArray(m.chatActions) && m.chatActions.length);
-      if (withActions.length >= expectedRounds) return withActions[withActions.length - 1].chatActions;
+      if (withActions.length) return withActions[withActions.length - 1].chatActions;
       await new Promise((r) => setTimeout(r, 25));
     }
     throw new Error("ações não apareceram no estado");
   }
 
-  let expectedRounds = 1;
   try {
     const addr = await app.listen(0);
     app.addr = addr;
-    await postChat("controla a aba");
-    let actions = await lastActions();
-    assert.equal(actions.length, 12);
+    await fetch(addr.url + "/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ conversationId: "main", message: "controla a aba" }),
+    });
+    // Uma rodada de 12 ações e o laço agêntico continua com os 5 do segundo
+    // bloco; a repetição idêntica fecha o laço.
+    const actions = await lastActions();
+    assert.equal(actions.length, 17);
     for (const item of actions) {
       assert.equal(item.ok, true, `${item.acao} (${item.label}) falhou: ${item.detalhe}`);
     }
@@ -165,16 +162,8 @@ test("abas controla abas e páginas do navegador pelo chat", async () => {
     assert.match(actions[3].detalhe, /Navegou/);
     assert.match(actions[9].detalhe, /mais/);
     assert.match(actions[11].detalhe, /fim da página/);
-
-    expectedRounds = 2;
-    await postChat("segue o resto");
-    actions = await lastActions();
-    assert.equal(actions.length, 5);
-    for (const item of actions) {
-      assert.equal(item.ok, true, `${item.acao} (${item.label}) falhou: ${item.detalhe}`);
-    }
-    assert.match(actions[1].detalhe, /e12|video-title/);
-    assert.match(actions[4].detalhe, /opin-bot-aba-/);
+    assert.match(actions[13].detalhe, /e12|video-title/);
+    assert.match(actions[16].detalhe, /opin-bot-aba-/);
 
     const calls = fs
       .readFileSync(logPath, "utf8")

@@ -103,12 +103,18 @@ test("chat salva dica de site, devolve no contexto e no cartão do navegador", a
   const port = await new Promise((resolve) => relay.listen(0, "127.0.0.1", () => resolve(relay.address().port)));
 
   const prompts = [];
+  let turn = 0;
   const fakePi = (opts) => ({
     opts,
     async start() {},
     async prompt(text) {
-      prompts.push(String(text));
-      if (prompts.length === 1) {
+      const raw = String(text);
+      prompts.push(raw);
+      // Rodadas do laço agêntico fecham com texto simples; cada turno do
+      // usuário recebe seu bloco.
+      if (raw.startsWith("[Resultados das ações aplicadas")) return { text: "Pronto." };
+      turn += 1;
+      if (turn === 1) {
         return {
           text: [
             "~~~opin",
@@ -177,8 +183,10 @@ test("chat salva dica de site, devolve no contexto e no cartão do navegador", a
     assert.equal(actions[0].ok, true, actions[0].detalhe);
     assert.deepEqual(opened, ["https://www.youtube.com/"]);
     assert.match(actions[0].detalhe, /dica salva/);
-    assert.match(prompts[1], /Dica salva para youtube\.com/);
-    assert.match(prompts[1], /muted = true/);
+    const userPrompt = prompts.find((p) => p.includes("abra o youtube no meu navegador"));
+    assert.ok(userPrompt, "o prompt do usuário deveria existir");
+    assert.match(userPrompt, /Dica salva para youtube\.com/);
+    assert.match(userPrompt, /muted = true/);
   } finally {
     await app.close();
     await new Promise((resolve) => relay.close(resolve));

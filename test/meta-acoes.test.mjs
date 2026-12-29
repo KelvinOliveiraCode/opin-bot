@@ -87,35 +87,17 @@ test("meta cria, lista, atualiza, conclui, reabre e apaga pelo chat", async () =
   try {
     const addr = await app.listen(0);
     app.addr = addr;
-
-    await post("cria a meta");
-    let { actions } = await lastActions(1);
-    assert.equal(actions.length, 1);
-    assert.equal(actions[0].ok, true, actions[0].detalhe);
-    assert.match(actions[0].detalhe, /Revisar pendências/);
-
-    await post("lista e atualiza");
-    ({ actions } = await lastActions(2));
-    assert.equal(actions.length, 2);
+    // Um turno só: o laço agêntico emenda criar, listar/atualizar, concluir e
+    // reabrir/apagar/listar, e fecha quando o último bloco se repete.
+    await post("gerencia as metas");
+    const { actions } = await lastActions(1);
+    assert.equal(actions.length, 7);
     for (const item of actions) assert.equal(item.ok, true, item.detalhe);
-    assert.match(actions[0].detalhe, /ativa · 0%/);
-
-    await post("conclui a meta");
-    ({ actions } = await lastActions(3));
-    assert.equal(actions.length, 1);
-    assert.equal(actions[0].ok, true, actions[0].detalhe);
     assert.match(actions[0].detalhe, /Revisar pendências/);
-    let state = (await (await fetch(app.addr.url + "/api/state")).json());
-    let goal = state.goals.find((g) => g.title === "Revisar pendências");
-    assert.equal(goal.status, "feita");
-    assert.equal(goal.progress, 100);
-
-    await post("reabre e apaga");
-    ({ actions } = await lastActions(4));
-    assert.equal(actions.length, 3);
-    for (const item of actions) assert.equal(item.ok, true, item.detalhe);
-    assert.match(actions[2].detalhe, /nenhuma meta/);
-    state = (await (await fetch(app.addr.url + "/api/state")).json());
+    assert.match(actions[1].detalhe, /ativa · 0%/);
+    assert.match(actions[3].detalhe, /Revisar pendências/);
+    assert.match(actions[6].detalhe, /nenhuma meta/);
+    const state = await (await fetch(app.addr.url + "/api/state")).json();
     assert.equal(state.goals.length, 0);
   } finally {
     await app.close();

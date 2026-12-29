@@ -71,6 +71,10 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Rodadas de geração por turno do chat quando há ações de chat: o loop agêntico
+// devolve os resultados ao modelo até a tarefa fechar ou o teto bater.
+const AGENT_ROUNDS_MAX = 6;
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -741,7 +745,7 @@ export function createApp(options = {}) {
         "--no-extensions",
         ...(toolsEnabled ? [] : ["--no-tools"])
       ],
-      timeoutMs: 180000
+      timeoutMs: 300000
     });
     if (typeof client.start === "function") await client.start();
     pi = client;
@@ -1207,7 +1211,7 @@ export function createApp(options = {}) {
             const id = pickText(raw.id, 60);
             const art = store.getArtifact(id);
             if (!art) throw new Error("artefato não encontrado");
-            push(acao, "Artefato lido", true, (art.content || "").replace(/\s+/g, " ").slice(0, 400));
+            push(acao, "Artefato lido", true, (art.content || "").replace(/\s+/g, " ").slice(0, 20000));
           } else if (modo === "apagar") {
             const id = pickText(raw.id, 60);
             if (!id) throw new Error("informe id");
@@ -1646,17 +1650,90 @@ export function createApp(options = {}) {
             }
           }
           let text = saved.length ? extracted.text || `Artefato criado: ${saved[0].title}` : extracted.text;
-          if (actionResults.length) {
-            broadcast("chat_actions", { conversationId, actions: actionResults });
-            if (!text) {
-              const okCount = actionResults.filter((item) => item.ok).length;
-              text = okCount ? `Alterações aplicadas no OPIN BOT (${okCount}).` : "Não consegui aplicar as alterações pedidas.";
-            }
-          }
-          if (!text) text = "Não consegui montar uma resposta agora.";
           const extra = { reasoning: String(result?.reasoning || reasoning).trim() };
           if (saved.length) extra.artifactId = saved[0].id;
           if (saved.length > 1) extra.card = { title: `${saved.length} artefatos criados`, lines: saved.map((item) => item.title) };
+          if (actionResults.length) broadcast("chat_actions", { conversationId, actions: actionResults });
+
+          // Loop agêntico: os resultados aplicados voltam para o modelo na
+          // mesma rodada, para ele continuar a tarefa sem esperar mensagem
+          // nova do usuário. O teto é de rodadas e de orçamento, não de
+          // infraestrutura: o modelo decide quando a tarefa fecha.
+          let rounds = 1;
+          // Repetir a mesma ação em rodadas seguidas não muda nada além do
+          // custo: quando o bloco é idêntico ao anterior, o laço fecha.
+          let lastSig = JSON.stringify(actionExtract.actions || []);
+          while (actionResults.length && rounds < AGENT_ROUNDS_MAX && !chatStopRequested && !overDailyBudget()) {
+            rounds += 1;
+            const feed = actionResults
+              .map(
+                (item) =>
+                  `- ${item.acao}: ${item.label} ${item.ok ? "ok" : "falhou"} — ${String(item.detalhe || "")
+                    .replace(/\s+/g, " ")
+                    .slice(0, 300)}`
+              )
+              .join("\n");
+            const roundPrompt =
+              "[Resultados das ações aplicadas nesta rodada]\n" +
+              feed +
+              "\n\nSe a tarefa ainda pede passos, emita as próximas ações no bloco ~~~opin. Se terminou, responda ao usuário em texto simples, sem bloco.";
+            let roundResult = null;
+            try {
+              roundResult = await client.prompt(roundPrompt, {
+                onDelta: (delta) => {
+                  streamed = true;
+                  broadcast("chat_delta", { conversationId, text: delta });
+                },
+                onReasoning: (delta) => {
+                  reasoning += delta;
+                  broadcast("chat_reasoning", { conversationId, text: delta });
+                }
+              });
+            } catch (roundErr) {
+              logActivity("chat_error", `Rodada ${rounds} do loop falhou: ${String(roundErr?.message || roundErr).slice(0, 160)}`);
+              break;
+            }
+            const roundText = String(roundResult?.text || "").trim();
+            recordModelUsage({
+              role: "chat",
+              ...target,
+              result: roundResult,
+              ok: Boolean(roundText),
+              note: target.source + ` (rodada ${rounds})`
+            });
+            if (!roundText) break;
+            const roundExtract = extractChatActions(roundText);
+            const roundSig = JSON.stringify(roundExtract.actions || []);
+            if (roundExtract.actions.length && roundSig === lastSig) break;
+            lastSig = roundSig;
+            const roundArt = extractArtifacts(roundExtract.text);
+            const roundSaved = roundArt.artifacts.map((block) => store.addArtifact({ ...block, conversationId }));
+            for (const artifact of roundSaved) logActivity("artifact", `Artefato criado: ${artifact.title}`);
+            saved.push(...roundSaved);
+            if (roundSaved.length && !extra.artifactId) extra.artifactId = roundSaved[0].id;
+            let roundResults = [];
+            if (roundExtract.actions.length || roundExtract.errors.length) {
+              roundResults = await applyChatActions(roundExtract.actions, { conversationId });
+              for (const message of roundExtract.errors) {
+                roundResults.push({ acao: "bloco", label: "Bloco de ações inválido", ok: false, detalhe: message });
+              }
+            }
+            if (roundSaved.length > 1) {
+              extra.card = { title: `${saved.length} artefatos criados`, lines: saved.map((item) => item.title) };
+            }
+            if (roundResults.length) {
+              broadcast("chat_actions", { conversationId, actions: roundResults });
+              actionResults = actionResults.concat(roundResults);
+            }
+            text = roundArt.text || text;
+            if (!roundResults.length) break;
+          }
+
+          if (actionResults.length && !text) {
+            const okCount = actionResults.filter((item) => item.ok).length;
+            text = okCount ? `Alterações aplicadas no OPIN BOT (${okCount}).` : "Não consegui aplicar as alterações pedidas.";
+          }
+          if (!text) text = "Não consegui montar uma resposta agora.";
           if (actionResults.length) extra.chatActions = actionResults;
           store.addMessage(conversationId, "assistant", text, extra);
           reply = text;

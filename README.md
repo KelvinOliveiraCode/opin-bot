@@ -68,6 +68,8 @@ A porta padrão é 4780 em `127.0.0.1` e muda em `config.json`.
 
 Esta é a capacidade que fecha o ciclo: o mesmo modelo que conversa com você pode mudar o aplicativo. Peça em português normal ("troque o tema para claro e a cor para verde", "mude seu nome para Zeca", "troque sua aparência para foguete", "busque notícias de IA agora", "adicione o feed do Hacker News", "crie uma meta para publicar o site", "pesquise sobre preços de GPUs usadas", "esqueça que eu moro em tal lugar", "desligue o modo ativo"). O modelo responde e inclui um bloco com cercas `~~~opin` contendo um JSON de ações. O servidor extrai o bloco, valida cada ação contra uma lista fechada, aplica em `config.json` e no estado, e a conversa mostra um cartão de confirmação com o que foi feito, item por item. Ação desconhecida, tema inválido ou JSON quebrado não alteram nada e aparecem como falha no cartão.
 
+O laço agêntico fecha esse ciclo dentro do turno: depois de aplicar as ações, os resultados de cada cartão voltam para o modelo na mesma rodada, que emite o próximo bloco até a tarefa fechar. O laço para no teto de seis rodadas, quando o modelo repete o mesmo bloco, no orçamento diário ou no botão de parar. Os tetos são folgados de propósito: 40 ações por turno, comando de até 10 minutos, saída de 256 KB, artefato lido de volta em até 20 mil caracteres. O limite do que o agente faz é o julgamento do modelo, não a infraestrutura.
+
 Ações que o chat entende hoje:
 
 | Ação | Campos | O que faz |
@@ -193,16 +195,16 @@ O relay aceita `POST /takeover { enable: true, motivo? }` para entregar o navega
 ## Verificação
 
 ~~~powershell
-node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs test/agente.test.mjs test/abas-controle.test.mjs test/site-notas.test.mjs test/meta-acoes.test.mjs
+node --test test/features.test.mjs test/server.test.mjs test/news.test.mjs test/router.test.mjs test/research.test.mjs test/sse.test.mjs test/actions.test.mjs test/browser.test.mjs test/browser-takeover.test.mjs test/goals.test.mjs test/chatActions.test.mjs test/connectors.test.mjs test/mcp.test.mjs test/pi-emulator.test.mjs test/approvals.test.mjs test/routine-triggers.test.mjs test/profile-fence.test.mjs test/cookie-sync.test.mjs test/proactivity.test.mjs test/identity.test.mjs test/identity-route.test.mjs test/permissions-policy.test.mjs test/usage-summary.test.mjs test/vault.test.mjs test/vault-route.test.mjs test/news-like.test.mjs test/artifact-chat.test.mjs test/pagina-action.test.mjs test/navegador-action.test.mjs test/markdown.test.mjs test/chat-stop-btw.test.mjs test/agente.test.mjs test/abas-controle.test.mjs test/site-notas.test.mjs test/meta-acoes.test.mjs test/agente-loop.test.mjs
 ~~~
 
-São 214 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
+São 216 testes rápidos, sem rede e sem provider. O teste real do Pi fica em `test/pi.test.mjs`, usa provider real e leva cerca de dois minutos:
 
 ~~~powershell
 node --test test/pi.test.mjs
 ~~~
 
-A suíte completa é `node --test`, com 218 testes quando o provider está disponível.
+A suíte completa é `node --test`, com 220 testes quando o provider está disponível.
 
 ## Estrutura
 

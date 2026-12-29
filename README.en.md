@@ -68,6 +68,8 @@ The default port is 4780 on `127.0.0.1` and can be changed in `config.json`.
 
 This is the capability that closes the loop: the same model that talks to you can change the application. Ask in plain Portuguese ("troque o tema para claro e a cor para verde", "mude seu nome para Zeca", "troque sua aparência para foguete", "busque notícias de IA agora", "adicione o feed do Hacker News", "crie uma meta para publicar o site", "pesquise sobre preços de GPUs usadas", "esqueça que eu moro em tal lugar", "desligue o modo ativo"). The model replies and includes a `~~~opin` fenced block containing an actions JSON. The server extracts the block, validates each action against a closed list, applies it to `config.json` and the state, and the conversation shows a confirmation card with what was done, item by item. Unknown action, invalid theme or broken JSON changes nothing and shows up as a failure in the card.
 
+The agent loop closes the cycle inside the turn: after actions apply, each card's result goes back to the model in the same round, which emits the next block until the task closes. The loop stops at six rounds, on a repeated block, on the daily budget, or on the stop button. Caps are loose by design: 40 actions per turn, commands up to 10 minutes, 256 KB of output. The limit on what the agent does is the model's judgment, not the infrastructure.
+
 Actions the chat understands today:
 
 | Action | Fields | What it does |

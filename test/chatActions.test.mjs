@@ -69,13 +69,13 @@ test("sem bloco opin o texto passa intacto", () => {
   assert.equal(result.errors.length, 0);
 });
 
-test("parseChatActionBlock ignora itens sem acao e limita a doze", () => {
+test("parseChatActionBlock ignora itens sem acao e limita a quaranta", () => {
   const list = [];
-  for (let i = 0; i < 15; i++) list.push({ acao: "tarefa", texto: `t${i}` });
+  for (let i = 0; i < 45; i++) list.push({ acao: "tarefa", texto: `t${i}` });
   list.push({ texto: "sem acao" });
   const parsed = parseChatActionBlock(JSON.stringify({ acoes: list }));
-  assert.equal(parsed.actions.length, 12);
-  assert.equal(parsed.skipped, 4);
+  assert.equal(parsed.actions.length, 40);
+  assert.equal(parsed.skipped, 6);
   assert.equal(parseChatActionBlock("").error, "bloco de ações vazio");
 });
 
