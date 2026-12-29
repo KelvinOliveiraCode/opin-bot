@@ -21,7 +21,7 @@ import {
 import { CHAT_ACTION_VIEWS, extractChatActions, parseRoutineDays } from "./lib/chatActions.mjs";
 import { Store, actionTarget, cleanArtifactPath, normalizeArtifactFiles, normalizeSiteUrl } from "./lib/store.mjs";
 import { PiClient, listPiModels } from "./lib/pi.mjs";
-import { addProvider, deleteProvider, getProvider, listProviders, modelsFilePath, updateProvider } from "./lib/providers.mjs";
+import { addProvider, deleteProvider, getProvider, listProviders, modelKeyExists, modelsFilePath, updateProvider } from "./lib/providers.mjs";
 import { collectNews } from "./lib/news.mjs";
 import { effectiveSandbox, safeFetchText, sandboxCapabilities } from "./lib/sandbox.mjs";
 import { runResearch } from "./lib/research.mjs";
@@ -647,6 +647,8 @@ export function createApp(options = {}) {
   let piExpertKey = "";
   let piPersonaKey = "";
   let chatQueue = Promise.resolve();
+  let btwQueue = Promise.resolve();
+  let chatStopRequested = false;
 
   async function stopPiInstance(client) {
     if (client && typeof client.stop === "function") {
@@ -1074,9 +1076,67 @@ export function createApp(options = {}) {
     return chatQueue;
   }
 
+  function enqueueBtw(conversationId, question) {
+    btwQueue = btwQueue
+      .then(() => runBtw(conversationId, question))
+      .catch((err) => console.error("[opin-bot] btw:", err?.message || err));
+    return btwQueue;
+  }
+
+  // Nota lateral (/btw): responde em uma sessão efêmera com o contexto recente,
+  // sem tocar na rodada principal que continua rodando.
+  async function runBtw(conversationId, question) {
+    const target = { ...cfg.model.background };
+    const soul = soulContext(readIdentityFile(soulPath(store.memoryDir)).text);
+    const conv = store.getConversation(conversationId);
+    const recent = (conv?.messages || [])
+      .slice(-10)
+      .map((m) => `${m.role}: ${String(m.text || "").replace(/\s+/g, " ").slice(0, 300)}`)
+      .join("\n");
+    const memory = store.readMemory();
+    const system =
+      buildPersona(cfg, { tools: false }) +
+      (soul ? " " + soul : "") +
+      " Você responde a uma pergunta lateral enquanto a tarefa principal continua. Seja curto e direto, sem interromper a tarefa.";
+    const prompt = [
+      memory.main.trim() ? "[Memória]\n" + memory.main.trim().slice(0, 4000) : "",
+      recent ? "[Conversa recente]\n" + recent : "",
+      "[Pergunta lateral do usuário]\n" + question
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const client = piFactory({
+      cwd: rootDir,
+      provider: target.provider,
+      model: target.model,
+      ephemeral: true,
+      extraArgs: ["--system-prompt", system, "--no-tools", "--no-extensions"],
+      timeoutMs: 120000
+    });
+    let text = "";
+    try {
+      if (client && typeof client.start === "function") await client.start();
+      const result = await client.prompt(prompt);
+      text = String(result?.text || "").trim();
+    } catch (err) {
+      text = "Não consegui responder a nota lateral: " + String(err?.message || err).slice(0, 200);
+    } finally {
+      await stopPiInstance(client);
+    }
+    if (!text) text = "Não consegui responder a nota lateral agora.";
+    store.addMessage(conversationId, "assistant", text, {
+      btw: true,
+      card: { title: "Nota lateral", lines: [question.slice(0, 200)] }
+    });
+    logActivity("chat", "Respondeu uma pergunta lateral (/btw)");
+    broadcast("chat_done", { conversationId, text });
+    broadcastState();
+  }
+
   async function handleChat({ conversationId = "main", message, attachments = [] }) {
     const conv = store.getConversation(conversationId);
     if (!conv) return;
+    chatStopRequested = false;
     store.setConversationStatus(conversationId, "em andamento");
     setBot("trabalhando", "lendo sua mensagem");
     let reply = null;
@@ -1094,6 +1154,15 @@ export function createApp(options = {}) {
       }
       const promptText = contextParts.length ? `${contextParts.join("\n\n")}\n\n[Mensagem do usuário]\n${message}` : message;
       const attempts = buildAttempts(cfg.model.chat, cfg.model.fallbacks);
+      // Reserva embutida: se o modelo escolhido devolver vazio ou falhar, tenta
+      // o lightning da NIM, que responde de forma estável no RPC do Pi.
+      const safeModel = { provider: "nim", model: "nvidia/nemotron-3.5-lightning-30b-a3b", source: "fallback" };
+      if (
+        !attempts.some((a) => a.provider === safeModel.provider && a.model === safeModel.model) &&
+        modelKeyExists(modelsFilePath(), safeModel.provider, safeModel.model)
+      ) {
+        attempts.push(safeModel);
+      }
       let lastError = null;
       for (let i = 0; i < attempts.length; i++) {
         const target = attempts[i];
@@ -1112,8 +1181,19 @@ export function createApp(options = {}) {
               broadcast("chat_reasoning", { conversationId, text: delta });
             }
           });
+          const resultText = String(result?.text || "").trim();
+          if (!resultText) {
+            lastError = new Error("o modelo " + target.model + " devolveu resposta vazia");
+            recordModelUsage({ role: "chat", ...target, result, ok: false, note: target.source });
+            resetPi();
+            if (i < attempts.length - 1) {
+              logActivity("model_fallback", `Modelo ${target.model} respondeu vazio; tentando ${attempts[i + 1].model}`);
+              broadcastState();
+              continue;
+            }
+          }
           recordModelUsage({ role: "chat", ...target, result, ok: true, note: target.source });
-          const rawReply = String(result?.text || "").trim() || "Não consegui montar uma resposta agora.";
+          const rawReply = resultText || "O modelo não devolveu texto nesta rodada. Tente de novo ou troque o modelo em Configurações.";
           const actionExtract = extractChatActions(rawReply);
           const extracted = extractArtifacts(actionExtract.text);
           const saved = extracted.artifacts.map((block) => store.addArtifact({ ...block, conversationId }));
@@ -1163,13 +1243,22 @@ export function createApp(options = {}) {
       broadcastState();
     } catch (err) {
       const detail = String(err?.message || err).slice(0, 400);
-      console.error("[opin-bot] erro no chat:", detail);
-      const notice = `${NOTICE_PREFIX}${detail}`;
-      store.addMessage(conversationId, "assistant", notice);
-      store.updateConversation(conversationId, { status: "ociosa" });
-      logActivity("chat_error", "Falha ao chamar o Pi");
-      broadcast("chat_done", { conversationId, text: notice });
-      broadcastState();
+      if (chatStopRequested) {
+        const stopText = "Geração interrompida.";
+        store.addMessage(conversationId, "assistant", stopText);
+        store.updateConversation(conversationId, { status: "ociosa" });
+        logActivity("chat_stop", "Geração interrompida pelo usuário");
+        broadcast("chat_done", { conversationId, text: stopText });
+        broadcastState();
+      } else {
+        console.error("[opin-bot] erro no chat:", detail);
+        const notice = `${NOTICE_PREFIX}${detail}`;
+        store.addMessage(conversationId, "assistant", notice);
+        store.updateConversation(conversationId, { status: "ociosa" });
+        logActivity("chat_error", "Falha ao chamar o Pi: " + detail.slice(0, 160));
+        broadcast("chat_done", { conversationId, text: notice });
+        broadcastState();
+      }
     } finally {
       setBot("ocioso", "");
     }
@@ -2849,6 +2938,16 @@ export function createApp(options = {}) {
       return sendJson(res, 200, { question });
     }
 
+    if (method === "POST" && pathname === "/api/chat/stop") {
+      chatStopRequested = true;
+      const target = pi;
+      pi = null;
+      piConversationId = null;
+      piModelKey = null;
+      await stopPiInstance(target);
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (method === "POST" && pathname === "/api/chat") {
       const body = await readBody(req);
       const message = String(body.message || "").trim();
@@ -2856,6 +2955,19 @@ export function createApp(options = {}) {
       if (!message) return sendJson(res, 400, { error: "mensagem vazia" });
       const conv = store.getConversation(conversationId);
       if (!conv) return sendJson(res, 404, { error: "conversa não encontrada" });
+      const btwMatch = /^\/btw\b\s*([\s\S]*)$/i.exec(message);
+      if (btwMatch) {
+        const question = btwMatch[1].trim();
+        store.addMessage(conversationId, "user", message, { attachments: [] });
+        broadcastState();
+        if (!question) return sendJson(res, 400, { error: "pergunta lateral vazia" });
+        if (bot.status === "trabalhando") {
+          enqueueBtw(conversationId, question);
+          return sendJson(res, 202, { accepted: true, btw: true, conversationId });
+        }
+        enqueueChat({ conversationId, message: question, attachments: [] });
+        return sendJson(res, 200, { accepted: true, conversationId, attachments: [] });
+      }
       const attachmentIds = Array.isArray(body.attachments)
         ? body.attachments.map((a) => (typeof a === "string" ? a : a && a.id)).filter(Boolean).slice(0, 8)
         : [];

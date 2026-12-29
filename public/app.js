@@ -20,6 +20,8 @@ var eventSource = null;
 var costFormDirty = false;
 var liveReasoning = {};
 var dockOpen = true;
+var busySince = 0;
+var statusTickTimer = null;
 var chatAttachments = [];
 var uploadingCount = 0;
 var providersCache = null;
@@ -102,6 +104,84 @@ function el(tag, cls, text) {
 
 function byId(id) {
   return document.getElementById(id);
+}
+
+// Markdown: parser em /markdown.js (testado em node), aqui só vira DOM.
+function markdownNode(text) {
+  var root = el("div", "md");
+  var api = window.OpinMarkdown;
+  if (!api) { root.textContent = String(text || ""); return root; }
+  root.innerHTML = api.markdownToHtml(text);
+  var diagrams = root.querySelectorAll(".mermaid[data-src]");
+  diagrams.forEach(function (node) {
+    var raw = node.getAttribute("data-src") || "";
+    try {
+      node.setAttribute("data-src", decodeURIComponent(raw));
+    } catch (err) {
+      node.setAttribute("data-src", raw);
+    }
+  });
+  return root;
+}
+
+var mermaidPromise = null;
+function ensureMermaid() {
+  if (window.mermaid) return Promise.resolve(window.mermaid);
+  if (mermaidPromise) return mermaidPromise;
+  mermaidPromise = new Promise(function (resolve, reject) {
+    var script = document.createElement("script");
+    script.src = "/vendor/mermaid.min.js";
+    script.onload = function () {
+      try {
+        window.mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: document.documentElement.getAttribute("data-theme") === "claro" ? "default" : "dark"
+        });
+        resolve(window.mermaid);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    script.onerror = function () {
+      reject(new Error("mermaid não carregou"));
+    };
+    document.head.appendChild(script);
+  });
+  return mermaidPromise;
+}
+
+function renderMermaidBlocks(scope) {
+  var nodes = scope.querySelectorAll(".mermaid[data-src]");
+  if (!nodes.length) return;
+  ensureMermaid()
+    .then(function (mermaid) {
+      var idx = 0;
+      nodes.forEach(function (node) {
+        var src = node.getAttribute("data-src") || "";
+        var id = "mmd-" + Date.now() + "-" + idx++;
+        try {
+          mermaid
+            .render(id, src)
+            .then(function (out) {
+              node.innerHTML = out.svg;
+            })
+            .catch(function () {
+              node.textContent = src;
+              node.classList.add("mermaid-error");
+            });
+        } catch (err) {
+          node.textContent = src;
+          node.classList.add("mermaid-error");
+        }
+      });
+    })
+    .catch(function () {
+      nodes.forEach(function (node) {
+        node.textContent = node.getAttribute("data-src") || "";
+        node.classList.add("mermaid-error");
+      });
+    });
 }
 
 function val(id) {
@@ -599,6 +679,33 @@ function hideLogin() {
 
 // ---------- status ----------
 
+function elapsedLabel(ms) {
+  var total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return total + "s";
+  var min = Math.floor(total / 60);
+  var sec = total % 60;
+  if (min < 60) return min + "m " + (sec < 10 ? "0" + sec : sec) + "s";
+  var hours = Math.floor(min / 60);
+  return hours + "h " + (min % 60) + "m";
+}
+
+function renderStopButton(busy) {
+  var stop = byId("chat-stop");
+  if (!stop) return;
+  stop.hidden = !busy;
+  if (busy) {
+    stop.disabled = false;
+    stop.classList.remove("stopping");
+  }
+}
+
+function ensureStatusTick() {
+  if (statusTickTimer) return;
+  statusTickTimer = setInterval(function () {
+    if (busySince && state && state.bot && state.bot.status === "trabalhando") renderStatus();
+  }, 1000);
+}
+
 function renderStatus() {
   var statusEl = byId("bot-status");
   var chip = byId("model-chip");
@@ -607,14 +714,20 @@ function renderStatus() {
     statusEl.textContent = "ocioso";
     statusEl.classList.remove("busy");
     chip.textContent = "Modelo";
+    busySince = 0;
+    renderStopButton(false);
     var idleMark = document.querySelector(".rail .mark");
     if (idleMark) idleMark.classList.remove("busy");
     return;
   }
   var busy = state.bot.status === "trabalhando";
+  if (busy && !busySince) busySince = Date.now();
+  if (!busy) busySince = 0;
   document.title = (state.bot && state.bot.name ? state.bot.name : "OPIN BOT") + " · OPIN BOT";
-  statusEl.textContent = busy && state.bot.activity ? state.bot.activity : (state.bot.status || "ocioso");
+  var label = busy && state.bot.activity ? state.bot.activity : (state.bot.status || "ocioso");
+  statusEl.textContent = busy && busySince ? label + " · " + elapsedLabel(Date.now() - busySince) : label;
   statusEl.classList.toggle("busy", busy);
+  renderStopButton(busy);
   statusEl.title = busy ? (state.bot.activity || state.bot.status || "") : "";
   var mark = document.querySelector(".rail .mark");
   if (mark) mark.classList.toggle("busy", busy);
@@ -710,7 +823,10 @@ function renderChat() {
     }
     var row = el("div", "msg assistant" + (fresh ? " enter" : ""));
     if (m.reasoning) row.appendChild(reasoningBlock(m.reasoning));
-    row.appendChild(el("div", "bubble assistant", m.text));
+    var ab = el("div", "bubble assistant");
+    if (m.btw) ab.appendChild(el("span", "btw-tag", "nota lateral"));
+    ab.appendChild(markdownNode(m.text));
+    row.appendChild(ab);
     if (m.card) row.appendChild(renderCard(m.card, m));
     if (Array.isArray(m.chatActions) && m.chatActions.length) row.appendChild(renderChatActions(m.chatActions));
     var actions = el("div", "msg-actions");
@@ -754,6 +870,7 @@ function renderChat() {
     pendingItem.reasonBox = prow.querySelector(".reasoning");
   }
 
+  renderMermaidBlocks(log);
   chatRenderState = { convId: activeConversationId, keys: keys };
   if (nearBottom) scrollChatToBottom();
 }
@@ -4261,6 +4378,25 @@ function setup() {
       sendChat(chatInput.value);
     }
   });
+  var stopBtn = byId("chat-stop");
+  if (stopBtn) {
+    stopBtn.addEventListener("click", function () {
+      if (stopBtn.disabled) return;
+      stopBtn.disabled = true;
+      stopBtn.classList.add("stopping");
+      api("/api/chat/stop", { method: "POST" })
+        .then(function () {
+          setFeedback(byId("chat-feedback"), "Interrompendo a geração.", false, 4000);
+          setTimeout(function () { refreshState(); }, 400);
+        })
+        .catch(function (err) {
+          setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao interromper", true, 5000);
+          stopBtn.disabled = false;
+          stopBtn.classList.remove("stopping");
+        });
+    });
+  }
+  ensureStatusTick();
   chatInput.addEventListener("input", function () {
     autosize(chatInput);
     updateSendState();
