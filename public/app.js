@@ -5421,52 +5421,14 @@ function bindTakeover() {
   if (skip) skip.addEventListener("click", function () { applyTakeover(false, "").then(refreshTakeover).catch(function () {}); });
 }
 
-// Jailbreak do Pi (/inj): botão liga/desliga em Configurações, Permissões.
-function renderInj(out) {
-  var btn = byId("inj-toggle");
-  if (!btn) return;
-  var on = !!(out && out.enabled);
-  btn.textContent = on ? "Ligado" : "Desligado";
-  btn.setAttribute("aria-pressed", on ? "true" : "false");
-  btn.title = on ? "Desligar a injeção do /inj no Pi" : "Ligar a injeção do /inj no Pi";
-}
-
-function refreshInj() {
-  return api("/api/inj")
-    .then(renderInj)
-    .catch(function () {
-      var btn = byId("inj-toggle");
-      if (btn) btn.textContent = "indisponível";
-    });
-}
-
-function bindInj() {
-  var btn = byId("inj-toggle");
-  if (!btn) return;
-  btn.addEventListener("click", function () {
-    var on = btn.getAttribute("aria-pressed") === "true";
-    postJSON("/api/inj", { enabled: !on })
-      .then(function (out) {
-        renderInj(out);
-        setFeedback(byId("chat-feedback"), on ? "Jailbreak do Pi desligado." : "Jailbreak do Pi ligado.", false);
-      })
-      .catch(function (err) {
-        setFeedback(byId("chat-feedback"), err && err.message ? err.message : "Falha ao alternar o jailbreak", true);
-      });
-  });
-  refreshInj();
-}
-
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", function () {
     bindTakeover();
     refreshTakeover();
-    bindInj();
   });
 } else {
   bindTakeover();
   refreshTakeover();
-  bindInj();
 }
 
 // O relay solta o takeover sozinho depois de 10 min; a sonda leve mantém o

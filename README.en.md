@@ -70,7 +70,7 @@ This is the capability that closes the loop: the same model that talks to you ca
 
 The agent loop closes the cycle inside the turn: after actions apply, each card's result goes back to the model in the same round, which emits the next block until the task closes. The loop stops at six rounds, on a repeated block, on the daily budget, or on the stop button. Caps are loose by design: 40 actions per turn, commands up to 10 minutes, 256 KB of output. The limit on what the agent does is the model's judgment, not the infrastructure.
 
-Settings also carry a toggle for the Pi /inj jailbreak injection: the button in Settings, Permissions flips the payload injection in `inj-state.json`, the same file the `inj` extension reads, and OPIN BOT appends the payload to its own system prompts since it runs Pi without extensions. Opening the browser or handing it to the human from chat is an order to the agent (`navegador` and `tomada`), not a UI button; the takeover banner shows state and releases back, synced over SSE.
+Opening the browser or handing it to the human from chat is an order to the agent (`navegador` and `tomada`), not a UI button; the takeover banner shows state and releases back, synced over SSE.
 
 Actions the chat understands today:
 
